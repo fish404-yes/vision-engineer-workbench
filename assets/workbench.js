@@ -203,7 +203,7 @@ function selectBox(label, items, value, type) {
 function render() {
   const part = route.split("/")[0];
   const active =
-    part === "ticket" ? "tickets" : part === "steps" ? "diagnose" : part === "machine" ? "home" : part;
+    part === "ticket" ? "tickets" : part === "steps" ? "diagnose" : ["machine","closing"].includes(part) ? "home" : part;
   let content;
   if (part === "projects") content = projects();
   else if (part === "tickets") content = tickets();
@@ -213,9 +213,10 @@ function render() {
   else if (part === "legacy") content = home();
   else if (part === "machine") content = machineUI.detail(route.split("/")[1]);
   else if (part === "export") content = machineUI.exportView();
+  else if (part === "closing") content = machineUI.closingView();
   else content = machineUI.overview();
   $("#app").innerHTML =
-    `<aside><div class="brand"><span class="logo">${icon("scan")}</span><div><strong>视觉工作台</strong><small>VISION WORKBENCH</small></div></div>${navItems.map(([k, n, i], j) => (j === 0 ? '<div class="group">工作空间</div>' : k === "diagnose" ? '<div class="group">现场调试</div>' : "") + btn("nav", icon(i) + n, "nav " + (k === active ? "active" : ""), k)).join("")}<a class="nav" href="report-center.html">现场记录与旧日报</a><div class="sidefoot">${icon("pc")}<div>云端工作台<small>Vision Workbench · V1.1</small></div></div></aside><div class="main"><header>${["home","machine","export"].includes(part) ? "" : selectBox("项目", db.projects, projectId, "project") + selectBox("工位", stations(), stationId, "station")}<span class="indicator"><i class="dot"></i>云端工作区</span>${btn("reload", "刷新", "plain smallbtn")}${btn("logout", "退出", "plain smallbtn")}</header><main>${content}</main></div>`;
+    `<aside><div class="brand"><span class="logo">${icon("scan")}</span><div><strong>视觉工作台</strong><small>VISION WORKBENCH</small></div></div>${navItems.map(([k, n, i], j) => (j === 0 ? '<div class="group">工作空间</div>' : k === "diagnose" ? '<div class="group">现场调试</div>' : "") + btn("nav", icon(i) + n, "nav " + (k === active ? "active" : ""), k)).join("")}<a class="nav" href="report-center.html">现场记录与旧日报</a><div class="sidefoot">${icon("pc")}<div>云端工作台<small>Vision Workbench · V1.2</small></div></div></aside><div class="main"><header>${["home","machine","export","closing"].includes(part) ? "" : selectBox("项目", db.projects, projectId, "project") + selectBox("工位", stations(), stationId, "station")}<span class="indicator"><i class="dot"></i>云端工作区</span>${btn("reload", "刷新", "plain smallbtn")}${btn("logout", "退出", "plain smallbtn")}</header><main>${content}</main></div>`;
   draw();
 }
 function ticketRows(rows) {
@@ -523,9 +524,12 @@ async function run(action, key) {
     case "nav":
       attach = "";
       return go(key);
-    case "logout":
-      if (!dirty || confirm("还有未同步的输入，确定退出？")) await Cloud.logout();
+    case "logout": {
+      const message = machineUI.hasDrafts() ? "退出将清除此标签页的未同步进度草稿。确定退出？" : "还有未同步的输入，确定退出？";
+      if ((dirty || machineUI.hasDrafts()) && !confirm(message)) return;
+      await Cloud.logout();
       return;
+    }
     case "reload":
       if (dirty && !confirm("重新读取云端数据并放弃未保存输入？")) return;
       await load();
@@ -746,6 +750,7 @@ window.addEventListener("popstate", () => {
 let excelReady;
 const machineUI = MachineUI.create({
   db: () => db, project: () => projectId, esc, render, save, go, toast,
+  refresh: load, userId: Cloud.userId, confirmLoaded: Cloud.confirmLoaded,
   projectForm: () => projectForm(), setDirty: value => { dirty = value; },
   formatStamp: value => new Date(value).toLocaleString("zh-CN", { timeZone:"Asia/Shanghai", hour12:false }),
   loadExcel: () => {

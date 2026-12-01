@@ -3,6 +3,11 @@
 
   const statuses = { todo: "未开始", doing: "进行中", verify: "待验证", done: "已完成", blocked: "阻塞" };
   const machineStates = { idle: "未开始", active: "调试中", verify: "待验收", complete: "已完成", blocked: "阻塞" };
+  const progressFields = {
+    work: "今日工作", problem: "当前问题", plan: "明日计划", status: "任务状态",
+    waitingFor: "在等谁", needs: "需要什么", followUp: "下次跟进时间",
+  };
+  const coordinationFields = ["waitingFor", "needs", "followUp"];
   const clock = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
   const today = () => clock.format(new Date());
   const compare = (a, b) => String(a || "").localeCompare(String(b || ""), "zh-CN", { numeric: true });
@@ -41,6 +46,33 @@
       .sort((a,b) => compare(b.date, a.date) || compare(b.updatedAt, a.updatedAt))[0]?.status || "todo";
   }
 
+  function progressValues(values) {
+    const fields = Object.fromEntries(Object.keys(progressFields).map(key => [key, String(values?.[key] || "").trim()]));
+    if (fields.status !== "blocked") {
+      for (const key of coordinationFields) fields[key] = "";
+    }
+    return fields;
+  }
+
+  function recordVersion(record) {
+    return record ? JSON.stringify([record.updatedAt, progressValues(record)]) : "";
+  }
+
+  function coordinationText(record) {
+    return coordinationFields.filter(key => record?.[key])
+      .map(key => progressFields[key] + " " + (key === "followUp" ? record[key].replace("T", " ") : record[key])).join("，");
+  }
+
+  function setNoWork(db, machineId, date, marked) {
+    const machine = db.machines.find(row => row.id === machineId);
+    if (!machine || !validDate(date) || date > today()) throw Error("机台或日期无效。");
+    if (marked && db.machineProgress.some(row => row.machineId === machineId && row.date === date)) {
+      throw Error("该机台当天已有记录，可继续补充进度。");
+    }
+    const dates = (machine.noWorkDates || []).filter(day => day !== date);
+    machine.noWorkDates = marked ? [...dates, date].sort() : dates;
+  }
+
   function saveProgress(db, taskId, values, timestamp = new Date().toISOString()) {
     const task = db.machineTasks.find(item => item.id === taskId);
     if (!task || task.archivedAt) throw Error("该任务已删除，历史记录可查询。");
@@ -49,11 +81,12 @@
     const old = recordFor(db, taskId, values.date);
     const row = {
       date: values.date, projectId: task.projectId, machineId: task.machineId, taskId,
-      work: values.work.trim(), problem: values.problem.trim(), plan: values.plan.trim(),
-      status: values.status, createdAt: old?.createdAt || timestamp, updatedAt: timestamp,
+      ...progressValues(values), createdAt: old?.createdAt || timestamp, updatedAt: timestamp,
     };
     if (old) db.machineProgress[db.machineProgress.indexOf(old)] = row;
     else db.machineProgress.push(row);
+    const machine = db.machines.find(item => item.id === task.machineId);
+    if (machine?.noWorkDates?.includes(values.date)) setNoWork(db, task.machineId, values.date, false);
     task.status = statusAt(db, task, today());
     return row;
   }
@@ -86,20 +119,52 @@
       }));
       const counts = { todo: 0, doing: 0, verify: 0, done: 0, blocked: 0 };
       for (const entry of tasks) counts[entry.status]++;
-      return { machine, project: projects.get(machine.projectId), tasks, counts };
+      const noWork = machine.noWorkDates?.includes(date) && !tasks.some(entry => entry.record);
+      return { machine, project: projects.get(machine.projectId), tasks, counts, noWork };
     });
+  }
+
+  function closingItems(group, date) {
+    if (group.noWork) return [];
+    const items = [];
+    for (const entry of group.tasks) {
+      const { task, record, latestRecord, status } = entry;
+      if (task.archivedAt && dateFrom(task.archivedAt) <= date) continue;
+      const missing = [];
+      if (!record && status !== "done") missing.push("今日未填写");
+      if (status === "blocked" && !latestRecord?.problem) {
+        missing.push("阻塞缺少说明");
+      }
+      if (status === "verify" && !record?.plan) missing.push("待验证缺少下一步");
+      if (missing.length) items.push({ task, missing });
+    }
+    return items;
+  }
+
+  function summaryFor(group) {
+    const logs = group.tasks.filter(entry => entry.record);
+    const progress = logs.filter(entry => entry.record.work)
+      .map(entry => entry.task.title + "：" + entry.record.work).join("\n");
+    const concerns = logs.map(entry => {
+      const details = [entry.record.problem, entry.status === "blocked" ? coordinationText(entry.record) : ""].filter(Boolean);
+      return details.length ? entry.task.title + "：" + details.join("；") : "";
+    }).filter(Boolean).join("\n");
+    return { progress: logs.length ? progress : group.noWork ? "今日无安排" : "未填写", concerns, recordCount: logs.length };
   }
 
   function summarize(groups, date) {
     const work = [], problems = [], plans = [];
-    for (const { project, machine, tasks } of groups) {
+    for (const { project, machine, tasks, noWork } of groups) {
       const name = [project?.name, machine.code, machine.name].filter(Boolean).join(" ");
+      if (noWork) work.push("· " + name + "｜今日无安排");
       const format = (entry, value) => "· " + name + "｜" + entry.task.title + "：" + value.replace(/\s+/g, " ").trim();
       for (const entry of tasks) {
         if (entry.record?.work) work.push(format(entry, entry.record.work));
-        if (entry.latestRecord?.problem && entry.status !== "done" && !entry.task.archivedAt) {
+        const coordination = entry.status === "blocked" ? coordinationText(entry.latestRecord) : "";
+        if ((entry.latestRecord?.problem || coordination) && entry.status !== "done" &&
+          (!entry.task.archivedAt || dateFrom(entry.task.archivedAt) > date)) {
           const firstReported = entry.latestRecord.date !== date ? "（" + entry.latestRecord.date + " 记录）" : "";
-          problems.push(format(entry, entry.latestRecord.problem + firstReported));
+          problems.push(format(entry, [entry.latestRecord.problem, coordination].filter(Boolean).join("；") + firstReported));
         }
         if (entry.record?.plan) plans.push(format(entry, entry.record.plan));
       }
@@ -112,5 +177,8 @@
     ].join("\n\n");
   }
 
-  global.MachineData = { statuses, machineStates, today, validDate, normalize, recordFor, tasksFor, statusAt, saveProgress, scope, summarize };
+  global.MachineData = {
+    statuses, machineStates, today, validDate, normalize, recordFor, tasksFor, statusAt, saveProgress,
+    scope, summarize, progressFields, progressValues, recordVersion, coordinationText, setNoWork, closingItems, summaryFor,
+  };
 })(globalThis);

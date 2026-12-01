@@ -1,4 +1,5 @@
-import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 
 const url = process.env.SUPABASE_URL?.trim() || "";
 const key = process.env.SUPABASE_PUBLISHABLE_KEY?.trim() || "";
@@ -12,11 +13,11 @@ const root = new URL("../", import.meta.url);
 await rm(target, { recursive: true, force: true });
 await mkdir(new URL("assets/", target), { recursive: true });
 const files = [
-  "index.html", "report-center.html", "manifest.webmanifest",
+  "manifest.webmanifest",
   "assets/cloud.js", "assets/cloud.css", "assets/workbench.js", "assets/workbench.css",
   "assets/rules.json", "assets/camera.png", "assets/records.js", "assets/records.css",
   "assets/reports.js", "assets/report-center.js", "assets/report-center.css",
-  "assets/machine-ui.js", "assets/machine-data.js", "assets/machine-excel.js", "assets/machine.css",
+  "assets/machine-ui.js", "assets/machine-data.js", "assets/machine-excel.js", "assets/machine.css", "assets/progress-sync.js",
   "assets/app-192.png", "assets/app-512.png",
 ];
 for (const file of files) await copyFile(new URL(file, root), new URL(file, target));
@@ -24,4 +25,13 @@ await copyFile(new URL("node_modules/@supabase/supabase-js/dist/umd/supabase.js"
 await copyFile(new URL("node_modules/exceljs/dist/exceljs.min.js", root), new URL("assets/exceljs.js", target));
 await writeFile(new URL("assets/config.js", target), "window.VISION_CONFIG = " + JSON.stringify({ url, key }) + ";\n");
 await writeFile(new URL(".nojekyll", target), "");
+for (const page of ["index.html", "report-center.html"]) {
+  let html = await readFile(new URL(page,root), "utf8");
+  const assets = [...html.matchAll(/(?:src|href)="(assets\/[^"]+\.(?:js|css))"/g)];
+  for (const [,asset] of assets) {
+    const hash = createHash("sha256").update(await readFile(new URL(asset,target))).digest("hex").slice(0,12);
+    html = html.replaceAll('"' + asset + '"','"' + asset + "?v=" + hash + '"');
+  }
+  await writeFile(new URL(page, target), html);
+}
 if (!url) console.log("Built setup screen. Configure Supabase variables before enabling sign-in.");

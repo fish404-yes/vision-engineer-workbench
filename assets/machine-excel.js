@@ -15,18 +15,19 @@
   function rowsFor(groups, date) {
     const detail = [], summary = [];
     const day = new Date(date + "T00:00:00Z");
-    for (const { project, machine, tasks, counts } of groups) {
+    for (const group of groups) {
+      const { project, machine, tasks, counts, noWork } = group;
       const identification = [project?.name || "", machine.code, machine.name];
-      const withRecords = tasks.filter(entry => entry.record);
-      if (tasks.length === 0) detail.push([day, ...identification, "", "", "未填写", "", "", ""]);
+      const placeholder = noWork ? "今日无安排" : "未填写";
+      if (tasks.length === 0) detail.push([day, ...identification, "", "", placeholder, "", "", ""]);
       for (const { task, record, station, status } of tasks) {
-        detail.push([day, ...identification, station, task.title, record ? record.work : "未填写",
-          global.MachineData.statuses[status], record?.problem || "", record?.plan || ""]);
+        const problem = [record?.problem, status === "blocked" ? global.MachineData.coordinationText(record) : ""]
+          .filter(Boolean).join("；");
+        detail.push([day, ...identification, station, task.title, record ? record.work : placeholder,
+          global.MachineData.statuses[status], problem, record?.plan || ""]);
       }
-      const combine = field => withRecords.filter(entry => entry.record[field])
-        .map(entry => entry.task.title + "：" + entry.record[field]).join("\n");
-      summary.push([...identification, tasks.length, counts.done, counts.doing, counts.verify, counts.blocked,
-        withRecords.length ? combine("work") : "未填写", combine("problem")]);
+      const { progress, concerns } = global.MachineData.summaryFor(group);
+      summary.push([...identification, tasks.length, counts.done, counts.doing, counts.verify, counts.blocked, progress, concerns]);
     }
     return { detail, summary };
   }

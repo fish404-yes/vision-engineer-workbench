@@ -9,6 +9,7 @@
   let readyUser = "";
   let pending;
   let unsynced = false;
+  let signingOut = false;
 
   function status(message, kind = "") {
     const band = document.getElementById("cloud-status");
@@ -27,7 +28,11 @@
     const { data, error } = await client.rpc(functionName, args).abortSignal(AbortSignal.timeout(16000));
     if (!error && data !== null) return data;
     if (error?.code === "42501") throw Error("当前账号未获工作台授权，请联系管理员。");
-    if (error?.message === "WORKBENCH_CONFLICT") throw Error("另一设备已有更新。本次未覆盖云端数据，请先留存本次输入，再刷新核对。");
+    if (error?.message === "WORKBENCH_CONFLICT") {
+      const conflict = Error("另一设备已有更新。本次未覆盖云端数据。");
+      conflict.code = "WORKBENCH_CONFLICT";
+      throw conflict;
+    }
     if (error?.message === "WORKBENCH_INVALID") throw Error("数据结构或容量不符合要求，云端未保存。");
     throw Error("云端暂未确认，请检查网络和 Supabase 配置后重试。");
   }
@@ -60,6 +65,7 @@
     }
     client.auth.onAuthStateChange((event) => {
       if (event === "SIGNED_OUT" && signedIn) {
+        if (signingOut) window.dispatchEvent(new Event("ve:signout"));
         document.getElementById("cloud-workspace").hidden = true;
         location.reload();
       }
@@ -113,11 +119,22 @@
     }
   }
 
+  function confirmLoaded() {
+    pending = undefined;
+    unsynced = false;
+    connection();
+  }
+
   async function logout() {
-    const { error } = await client.auth.signOut({ scope: "local" });
-    if (error) status("退出失败，请检查网络后重试。", "error");
+    signingOut = true;
+    try {
+      const { error } = await client.auth.signOut({ scope: "local" });
+      if (error) status("退出失败，请检查网络后重试。", "error");
+    } finally {
+      signingOut = false;
+    }
   }
   window.addEventListener("offline", connection);
   window.addEventListener("online", connection);
-  window.Cloud = { connect, save, load: () => rpc("workbench_read"), logout };
+  window.Cloud = { connect, save, load: () => rpc("workbench_read"), logout, confirmLoaded, userId: () => readyUser };
 })();

@@ -4,6 +4,7 @@
   function create(host) {
     const data = global.MachineData;
     const esc = host.esc;
+    const sync = global.ProgressSync.create(host);
     const formatState = status => '<span class="m-badge ' + esc(status) + '">' + esc(data.statuses[status] || status) + '</span>';
     const getDb = () => host.db();
     const opt = (key, label, current) => '<option value="' + esc(key) + '"' + (key === current ? ' selected' : '') + '>' + esc(label) + '</option>';
@@ -14,7 +15,7 @@
     const filters = { date:data.today(), project:"", machine:"" };
     let activeDate = "";
     let detailQuery = "";
-    let exportBusy = false;
+
     const projectOptions = selected => opt("", "全部项目", selected) + getDb().projects.map(p => opt(p.id,p.name,selected)).join("");
     const stationOptions = (projectId, selected) => opt("","不指定工位",selected) +
       getDb().stations.filter(s => s.projectId === projectId).map(s => opt(s.id,s.name,selected)).join("");
@@ -40,8 +41,8 @@
         ["待验证任务", statuses.filter(s => s === "verify").length],
         ["阻塞任务", statuses.filter(s => s === "blocked").length],
       ];
-      return heading("今日机台概览", data.today(), b("machine-new","新增机台","",true)) +
-        '<div class="m-kpis">' + totals.map(([name,count]) => '<div><strong>' + count + '</strong><span>' + name + '</span></div>').join("") + '</div>' +
+      return heading("今日机台概览", data.today(), b("closing","收工检查") + b("machine-new","新增机台","",true)) +
+        draftList() + '<div class="m-kpis">' + totals.map(([name,count]) => '<div><strong>' + count + '</strong><span>' + name + '</span></div>').join("") + '</div>' +
         '<section class="card m-card"><div class="panelhead"><h2>机台列表</h2></div><form id="machine-filter" class="m-filters">' +
         '<label>项目<select name="project">' + projectOptions(home.project) + '</select></label>' +
         '<label>机台编号或名称<input name="query" value="' + esc(home.query) + '" placeholder="例如 A01"></label>' +
@@ -50,7 +51,17 @@
         (visible.length ? visible.map(machineRow).join("") : noItems("暂无符合条件的机台。可先建立项目，再添加机台。")) + '</section>';
     }
 
-    function machineRow({machine,project,tasks}) {
+    function draftList() {
+      const drafts = sync.list().map(draft => ({
+        ...draft, task:getDb().machineTasks.find(task=>task.id === draft.taskId && !task.archivedAt),
+      })).filter(draft => draft.task);
+      if (!drafts.length) return "";
+      return '<section class="card m-drafts"><strong>本标签页有 ' + drafts.length + ' 条未同步草稿</strong>' +
+        drafts.map(draft => '<div>' + esc(draft.date + " · " + draft.task.title) +
+          b("progress-date","继续编辑",draft.taskId + "|" + draft.date) + '</div>').join("") + '</section>';
+    }
+
+    function machineRow({machine,project,tasks,noWork}) {
       const preferred = home.status ? tasks.filter(x => x.status === home.status) : tasks;
       const current = ["blocked","doing","verify","todo","done"].map(status => preferred.find(x => x.status === status)).find(Boolean);
       const recent = tasks.filter(x => x.record?.work).sort((a,b) => b.record.updatedAt.localeCompare(a.record.updatedAt))[0];
@@ -59,9 +70,10 @@
       return '<article class="m-item"><div><div class="m-item-head"><strong>' + esc(machine.code + " · " + machine.name) + '</strong>' +
         '<span>' + esc(data.machineStates[machine.status]) + '</span></div><small>' + esc([project?.name,machine.stage].filter(Boolean).join(" · ")) + '</small></div>' +
         '<div><small>当前任务</small><span>' + esc(current?.task.title || "暂无任务") + '</span>' + (current ? formatState(current.status) : "") + '</div>' +
-        '<div><small>今日最新进展</small><span class="m-preview">' + esc(recent?.record.work || "未填写") + '</span>' +
+        '<div><small>今日最新进展</small><span class="m-preview">' + esc(recent?.record.work || (noWork ? "今日无安排" : "未填写")) + '</span>' +
         (problem ? '<small class="m-problem">问题 · ' + esc(problem.latestRecord.problem) + '</small>' : '') + '</div>' +
-        b("machine-view","查看机台",machine.id) + '</article>';
+        '<div class="m-actions">' + (tasks.length ? b("quick","记进度",machine.id,true) : "") +
+        b("machine-view","查看机台",machine.id) + '</div></article>';
     }
 
     function detail(machineId) {
@@ -110,45 +122,103 @@
         formatState(row.status) + (task?.archivedAt ? '<small>任务已删除</small>' : '') +
         '<p>今日工作 · ' + esc(row.work || "未填写") + '</p>' +
         (row.problem ? '<p class="m-problem">当前问题 · ' + esc(row.problem) + '</p>' : '') +
+        (data.coordinationText(row) ? '<p class="m-problem">' + esc(data.coordinationText(row)) + '</p>' : '') +
         (row.plan ? '<p>明日计划 · ' + esc(row.plan) + '</p>' : '') +
         '<small>创建 ' + esc(host.formatStamp(row.createdAt)) + ' · 更新 ' + esc(host.formatStamp(row.updatedAt)) + '</small></div>' +
         (task?.archivedAt ? '' : b("progress-date","编辑记录",row.taskId + "|" + row.date)) + '</article>';
     }
 
+    function selectedGroups() {
+      return data.scope(getDb(), filters.date, filters.project, filters.machine);
+    }
+
+    function closingView() {
+      const date = data.today();
+      const groups = data.scope(getDb(),date,home.project);
+      let total = 0;
+      const rows = groups.map(group => {
+        const {machine,project,noWork} = group;
+        const checks = data.closingItems(group,date);
+        total += checks.length;
+        const logCount = data.summaryFor(group).recordCount;
+        const flag = !logCount
+          ? b(noWork ? "unmark-no-work" : "mark-no-work",noWork ? "取消无安排" : "标记今日无安排",machine.id) : "";
+        return '<article class="m-closing-row"><div class="m-closing-heading"><div><strong>' +
+          esc(machine.code + " · " + machine.name) + '</strong><small>' + esc(project?.name) + '</small></div>' + flag +
+          '</div>' + (noWork ? '<p>今日无安排</p>' : checks.length ? checks.map(item =>
+            '<div class="m-check-item"><div>' + esc(item.task.title) + '<small>' + esc(item.missing.join(" · ")) +
+            '</small></div>' + b("progress","补填进度",item.task.id) + '</div>').join("") :
+            '<p>' + (group.tasks.length ? "暂无待补项" : "尚未创建调试任务") + '</p>') + '</article>';
+      });
+      return heading("收工检查", date + " · " + (getDb().projects.find(p=>p.id===home.project)?.name || "全部项目"),
+          b("home","返回机台总览") + b("export","前往导出","",true)) +
+        draftList() + '<section class="card m-card"><div class="panelhead"><h2>待核对事项</h2><span class="muted">' +
+        total + ' 项任务需核对</span></div>' + (rows.join("") || noItems("暂无机台。")) + '</section>';
+    }
+
     function exportView() {
       const db = getDb();
       const selected = db.machines.filter(m => !filters.project || m.projectId === filters.project);
-      const groups = data.scope(db, filters.date,filters.project,filters.machine);
-      const logs = groups.flatMap(g => g.tasks).filter(entry => entry.record).length;
+      const groups = selectedGroups();
+      const logs = groups.reduce((sum,group) => sum + data.summaryFor(group).recordCount,0);
       const draft = data.summarize(groups, filters.date);
-      return heading("工程进度导出", "Excel 明细与微信日报共用同一份机台记录", "") +
+      return heading("工程进度导出", "预览所选范围的机台汇总与微信日报", b("closing","收工检查")) +
         '<section class="card m-card"><div class="panelhead"><h2>选择日期和机台</h2></div><form id="machine-export-filter" class="m-filters">' +
         '<label>日期<input type="date" name="date" value="' + esc(filters.date) + '" max="' + data.today() + '" required></label>' +
         '<label>项目<select name="project">' + projectOptions(filters.project) + '</select></label>' +
         '<label>机台<select name="machine">' + opt("","全部机台",filters.machine) + selected.map(row =>
           opt(row.id, row.code + " · " + row.name + (filters.project ? "" : " · " + db.projects.find(p=>p.id===row.projectId)?.name), filters.machine)).join("") +
         '</select></label><button class="btn" type="submit">应用筛选</button></form><div class="m-filter-foot"><span>' +
-        groups.length + ' 台机台 · ' + logs + ' 条当日记录</span>' + b("excel","下载 Excel","",true) + '</div></section>' +
+        groups.length + ' 台机台 · ' + logs + ' 条云端记录</span>' + b("excel","下载 Excel","",true) + '</div></section>' +
+        '<section class="card m-card"><div class="panelhead"><h2>机台汇总预览</h2></div>' +
+        (groups.map(summaryRow).join("") || noItems("所选范围暂无机台。")) + '</section>' +
         '<section class="card m-card"><div class="panelhead"><h2>精简日报</h2>' + b("copy","复制日报") + '</div>' +
         '<textarea id="compact-report" class="m-report" aria-label="精简日报文本" readonly>' + esc(draft) + '</textarea></section>';
+    }
+
+    function summaryRow(group) {
+      const {machine,project,counts} = group;
+      const {progress,concerns} = data.summaryFor(group);
+      const totals = ["done","doing","verify","blocked"].map(status => data.statuses[status] + " " + counts[status]).join(" · ");
+      return '<article class="m-summary-row' + (counts.blocked ? ' m-summary-blocked' : '') + '"><div><strong>' +
+        esc(machine.code + " · " + machine.name) + '</strong><small>' + esc(project?.name) + '</small></div><div>' +
+        '<small>' + esc(totals) + '</small><p>' + esc(progress || "当天未填写工作文字") + '</p>' +
+        (concerns ? '<p class="m-problem">' + esc(concerns) + '</p>' : '') + '</div></article>';
+    }
+
+    function exportConfirm() {
+      const groups = selectedGroups();
+      if (!groups.length) return host.toast("所选范围暂无机台。");
+      const date = filters.date;
+      const project = getDb().projects.find(row=>row.id===filters.project)?.name || "全部项目";
+      const machine = getDb().machines.find(row=>row.id===filters.machine);
+      editor("确认导出 Excel", '<div class="wide m-export-confirm"><p>日期 · <strong>' + esc(date) +
+        '</strong></p><p>项目 · ' + esc(project) + '</p><p>机台 · ' +
+        esc(machine ? machine.code + " · " + machine.name : "所选项目的全部机台") + '（' + groups.length +
+        ' 台）</p><p>包含机台任务明细及机台汇总。</p></div>', async () => {
+          await host.loadExcel();
+          await global.MachineExcel.download(groups,date);
+        }, null, { submitLabel:"确认下载" });
     }
 
     const input = (name,label,value="", attrs="") => '<label>' + label + '<input name="' + name + '" value="' + esc(value) + '" '+ attrs + '></label>';
     const area = (name,label,value="", attrs="") => '<label class="wide">' + label + '<textarea name="' + name + '" '+ attrs +'>' + esc(value) + '</textarea></label>';
     const select = (name,label,options) => '<label>' + label + '<select name="' + name + '">' + options + '</select></label>';
 
-    function editor(title, markup, save, setup) {
+    function editor(title, markup, save, setup, options = {}) {
       const dialog = document.querySelector("#machine-editor");
       dialog.innerHTML = '<form class="m-editor" aria-label="' + esc(title) + '"><header><h2>' + esc(title) +
         '</h2></header><div class="m-form-grid">' + markup + '</div><div class="m-error" role="alert"></div>' +
-        '<footer><button type="button" class="btn">取消</button><button class="btn primary" type="submit">保存</button></footer></form>';
+        '<footer><button type="button" class="btn">取消</button><button class="btn primary" type="submit">' + esc(options.submitLabel || "保存") + '</button></footer></form>';
       const form = dialog.querySelector("form");
       const [cancel, submit] = form.querySelectorAll("footer button");
       let dirty = false;
       form.oninput = () => { dirty = true; };
       dialog.onclose = () => { dirty = false; host.setDirty(false); };
       function close() {
-        if (!submit.disabled && (!dirty || confirm("放弃未保存的输入？"))) dialog.close();
+        if (submit.disabled) return;
+        if (options.keepDraft && options.keepDraft(form)) { dialog.close(); host.render(); }
+        else if (!dirty || confirm("放弃未保存的输入？")) dialog.close();
       }
       cancel.onclick = close;
       dialog.oncancel = event => { event.preventDefault(); close(); };
@@ -158,17 +228,22 @@
         if (submit.disabled) return;
         submit.disabled = true;
         const payload = Object.fromEntries([...new FormData(form)].map(([key,value]) => [key,value.trim()]));
+        form.inert = true;
         try {
-          await save(payload);
+          if (await save(payload,form) === false) return;
           dialog.close();
           host.render();
         } catch (error) {
           form.querySelector(".m-error").textContent = error.message;
           host.setDirty(true);
-        } finally { submit.disabled = false; }
+        } finally {
+          form.inert = false;
+          submit.disabled = false;
+          if (dialog.open) form.querySelector('.m-conflict:not([hidden]) button')?.focus();
+        }
       };
       setup?.(form);
-      dialog.showModal();
+      if (!dialog.open) dialog.showModal();
     }
 
     function machineForm(machine) {
@@ -220,37 +295,131 @@
         }));
     }
 
-    function progress(taskId, selectedDate=data.today()) {
-      const db = getDb();
-      const task = db.machineTasks.find(row => row.id === taskId);
+    function showConflict(form, current, values, keepCloud, keepDraft) {
+      const panel = form.querySelector(".m-conflict");
+      const cloud = data.progressValues(current);
+      const draft = data.progressValues(values);
+      const display = (key,value) => esc(key === "status" ? data.statuses[value] || "空白" : value || "空白");
+      const differences = Object.entries(data.progressFields).filter(([key])=>draft[key] !== cloud[key]);
+      panel.innerHTML = '<strong>这条记录已在另一会话修改</strong><p>核对差异后选择要保留的版本。</p>' +
+        '<div class="m-conflict-grid"><b>字段</b><b>云端版本</b><b>本地草稿</b>' +
+        differences.map(([key,label]) => '<small>' + esc(label) + '</small><div>' +
+          display(key,cloud[key]) + '</div><div>' + display(key,draft[key]) + '</div>').join("") +
+        '</div><div class="m-actions"><button type="button" class="btn" data-choice="cloud">保留云端版本</button>' +
+        '<button type="button" class="btn primary" data-choice="draft">保存本地版本</button></div>';
+      panel.hidden = false;
+      panel.querySelector('[data-choice="cloud"]').onclick = keepCloud;
+      panel.querySelector('[data-choice="draft"]').onclick = keepDraft;
+    }
+
+    function quick(machineId) {
+      const tasks = data.tasksFor(getDb(),machineId).filter(task=>!task.archivedAt);
+      if (!tasks.length) return host.toast("请先建立调试任务。");
+      const ids = new Set(tasks.map(task=>task.id));
+      const draft = sync.list().find(row=>ids.has(row.taskId) && row.date === data.today());
+      const recent = getDb().machineProgress.filter(row=>ids.has(row.taskId))
+        .sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt))[0];
+      progress(draft?.taskId || recent?.taskId || tasks[0].id, data.today(), tasks);
+    }
+
+    function progress(taskId, selectedDate=data.today(), quickTasks=[]) {
+      const task = getDb().machineTasks.find(row => row.id === taskId);
       if (!task || task.archivedAt) return;
-      const fillDate = (form,date) => {
-        const old = data.recordFor(getDb(),taskId,date);
-        for (const key of ["work","problem","plan"]) form.elements[key].value = old?.[key] || "";
-        form.elements.status.value = old?.status || data.statusAt(getDb(), task, date);
-        form.dataset.loadedDate = date;
-      };
-      editor("机台进度 · " + task.title,
+      let date = selectedDate;
+      let baseline = "";
+      let confirmChoice = false;
+      let restorable = true;
+      const panel = form => form.querySelector(".m-conflict");
+      const fields = form => Object.fromEntries(new FormData(form));
+      const coordination = form => { form.querySelector(".m-coordination").hidden = form.elements.status.value !== "blocked"; };
+      const hint = (form,msg) => { form.querySelector(".m-draft-state").textContent = msg; };
+      function fillDate(form,newDate) {
+        date = newDate;
+        const current = data.recordFor(getDb(),taskId,date);
+        const draft = sync.read(taskId,date);
+        baseline = draft?.baseline ?? data.recordVersion(current);
+        const values = draft?.values || current || {status:data.statusAt(getDb(),task,date)};
+        form.elements.date.value = date;
+        for (const key of Object.keys(data.progressFields)) form.elements[key].value = values[key] || "";
+        confirmChoice = false;
+        restorable = draft?.restorable !== false;
+        panel(form).hidden = true;
+        form.querySelector(".m-error").textContent = "";
+        coordination(form);
+        hint(form,draft ? (restorable ? "已恢复本标签页的未同步草稿。" : "未同步 · 草稿仅保留在当前页面") : "");
+      }
+      function remember(form) {
+        restorable = sync.put(taskId,date,fields(form),baseline);
+        hint(form,restorable ? "未同步 · 草稿保存在此标签页" : "未同步 · 草稿仅保留在当前页面，请保持页面打开");
+      }
+      const taskChooser = quickTasks.length ? select("quickTask","调试任务",quickTasks.map(row =>
+        opt(row.id,row.title,taskId)).join("")) : "";
+      editor("机台进度 · " + task.title, taskChooser +
         input("date","日期",selectedDate,'type=date required max="' + data.today() + '"') +
         select("status","当前任务状态",choices(data.statuses,task.status)) + area("work","今日工作","","maxlength=3000 rows=3") +
-        area("problem","当前问题（可空）","","maxlength=3000 rows=2") + area("plan","明日计划","","maxlength=3000 rows=2"),
-        values => host.save(next => {
-          if (values.date === data.today()) verifyCompletion(next,taskId,values.status);
-          data.saveProgress(next,taskId,values);
-        }), form => {
+        area("problem","当前问题（可空）","","maxlength=3000 rows=2") +
+        '<fieldset class="m-coordination wide" hidden><legend>阻塞协同（可选）</legend>' +
+        input("waitingFor","在等谁","","maxlength=120") + input("needs","需要什么","","maxlength=240") +
+        input("followUp","下次跟进时间","","type=datetime-local") + '</fieldset>' +
+        area("plan","明日计划","","maxlength=3000 rows=2") +
+        '<p class="m-draft-state wide" role="status"></p><section class="m-conflict wide" aria-label="版本差异" hidden></section>',
+        async (values,form) => {
+          if (confirmChoice) { panel(form).querySelector("button").focus(); return false; }
+          remember(form);
+          const outcome = await sync.save(taskId,values,baseline,(next,id,entry) => {
+            if (entry.date === data.today()) verifyCompletion(next,id,entry.status);
+            data.saveProgress(next,id,entry);
+          });
+          if (Object.hasOwn(outcome,"conflict")) {
+            confirmChoice = true;
+            showConflict(form,outcome.conflict,values, () => {
+              sync.remove(taskId,date);
+              host.confirmLoaded();
+              fillDate(form,date);
+              host.setDirty(false);
+              host.toast("已保留云端版本");
+            }, () => {
+              baseline = data.recordVersion(outcome.conflict);
+              remember(form);
+              confirmChoice = false;
+              panel(form).hidden = true;
+              form.requestSubmit();
+            });
+            return false;
+          }
+          sync.remove(taskId,date);
+          if (outcome.matched) {
+            host.confirmLoaded();
+            host.toast("这条记录已在云端");
+          }
+        }, form => {
           fillDate(form, selectedDate);
           form.elements.date.onchange = () => {
-            const date = form.elements.date.value;
-            if (!data.validDate(date)) return;
-            if (form.dataset.edited && !confirm("切换日期会放弃未保存的输入，是否继续？")) {
-              form.elements.date.value = form.dataset.loadedDate;
+            const newDate = form.elements.date.value;
+            if (!data.validDate(newDate) || newDate > data.today() ||
+              (!restorable && !confirm("当前输入无法保存为会话草稿，仍要切换日期？"))) {
+              form.elements.date.value = date;
               return;
             }
-            fillDate(form,date);
-            delete form.dataset.edited;
+            fillDate(form,newDate);
           };
-          form.addEventListener("input",event => { if (event.target.name !== "date") form.dataset.edited = "1"; });
-        });
+          if (quickTasks.length) form.elements.quickTask.onchange = () => {
+            if (!restorable && !confirm("当前输入无法保存为会话草稿，仍要切换任务？")) {
+              form.elements.quickTask.value = taskId;
+              return;
+            }
+            progress(form.elements.quickTask.value,date,quickTasks);
+          };
+          form.addEventListener("input",event => {
+            if (!Object.hasOwn(data.progressFields,event.target.name)) return;
+            coordination(form);
+            remember(form);
+            if (confirmChoice) {
+              confirmChoice = false;
+              panel(form).hidden = true;
+            }
+          });
+        }, { keepDraft:()=>restorable });
     }
 
     const actions = {
@@ -269,17 +438,12 @@
       progress,
       "progress-date": key => progress(...key.split("|")),
       "history-clear": () => { activeDate=""; host.render(); },
-      "excel": async () => {
-        if (exportBusy) return;
-        exportBusy = true;
-        try {
-          const date = filters.date;
-          const groups = data.scope(getDb(), date, filters.project, filters.machine);
-          if (!groups.length) return host.toast("所选范围暂无机台。");
-          await host.loadExcel();
-          await global.MachineExcel.download(groups,date);
-        } finally { exportBusy=false; }
-      },
+      quick,
+      closing: () => host.go("closing"),
+      export: () => host.go("export"),
+      "mark-no-work": async id => { await host.save(next => data.setNoWork(next,id,data.today(),true)); host.render(); },
+      "unmark-no-work": async id => { await host.save(next => data.setNoWork(next,id,data.today(),false)); host.render(); },
+      excel: exportConfirm,
       "copy": async () => {
         const field = document.querySelector("#compact-report");
         try { await navigator.clipboard.writeText(field.value); }
@@ -291,7 +455,7 @@
     document.addEventListener("click", event => {
       const control = event.target.closest("[data-m]");
       if (control && actions[control.dataset.m]) {
-        Promise.resolve(actions[control.dataset.m](control.dataset.id)).catch(error => host.toast(error.message));
+        Promise.resolve().then(() => actions[control.dataset.m](control.dataset.id)).catch(error => host.toast(error.message));
       }
     });
     document.addEventListener("submit", event => {
@@ -314,7 +478,8 @@
         host.render();
       }
     });
-    return { overview, detail, exportView };
+    window.addEventListener("ve:signout", sync.clear);
+    return { overview, detail, exportView, closingView, hasDrafts:()=>sync.list().length > 0 };
   }
 
   global.MachineUI = { create };
