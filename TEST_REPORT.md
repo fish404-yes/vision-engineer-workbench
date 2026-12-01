@@ -6,11 +6,11 @@
 
 ## 2. GitHub Pages
 
-[首次 Actions 自动部署](https://github.com/fish404-yes/vision-engineer-workbench/actions/runs/46574105006) 成功。线上地址返回 HTTP 200，首页引用正确的云端客户端脚本。缺少 Supabase 项目设置时发布配置提示页。Pages 成品包含手机 Web App Manifest 和图标。
+[首次 Actions 自动部署](https://github.com/fish404-yes/vision-engineer-workbench/actions/runs/46574105006) 成功。线上地址返回 HTTP 200，首页引用正确的云端客户端脚本。项目配置由 GitHub Actions 变量传入构建。Pages 成品包含手机 Web App Manifest 和图标。
 
 ## 3. Supabase Auth 和数据库
 
-在本地 PGlite PostgreSQL 环境执行了迁移，模拟 Supabase 的数据库角色和 Auth 声明。验证了匿名角色无权调用、未授权用户被拒、匿名 JWT 被拒、授权名单不可读、用户之间数据隔离、正常保存及读取、相同保存令牌重试、旧版本冲突拒绝。正式 Supabase Dashboard 停在登录页。实际 Auth/REST、授权名单与远程数据库尚待初始化和验证。
+在本地 PGlite PostgreSQL 环境执行了迁移，模拟 Supabase 的数据库角色和 Auth 声明。验证了匿名角色无权调用、未授权用户被拒、匿名 JWT 被拒、授权名单不可读、用户之间数据隔离、正常保存及读取、相同保存令牌重试、旧版本冲突拒绝。东京区域的正式 Supabase 项目已执行初始化脚本。以回滚事务在远程 PostgreSQL 验证了授权账号读写、账号隔离、未授权账号拒绝、重复提交和旧版本拒绝，测试记录随事务回滚。Auth API 确认邮箱登录已启用、公开注册和匿名登录已关闭。实际 REST API 对未登录读写均返回 401。个人账号真实登录待设置。
 
 ## 4. 项目、快速排查及工单
 
@@ -18,7 +18,7 @@
 
 ## 5. 日报与历史
 
-在 Chrome 390px 手机尺寸验证了管理简报默认一屏、编辑、断网提示与保留输入、恢复后云端确认、纯文本复制、打印内容可见和历史回读。执行日报验证了自动读入模拟工作区的新建任务、排查结果和故障工单。实际 Supabase 写入和真机打印尚待验证。
+在 Chrome 390px 手机尺寸验证了管理简报默认一屏、编辑、断网提示与保留输入、恢复后云端确认、纯文本复制、打印内容可见和历史回读。执行日报验证了自动读入模拟工作区的新建任务、排查结果和故障工单。真实数据库的读写已通过事务验证，用户登录后从网页写入和真机打印尚待验证。
 
 ## 6. 公司电脑与个人手机
 
