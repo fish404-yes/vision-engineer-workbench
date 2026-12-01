@@ -9,6 +9,8 @@ const navItems = [
   ["tickets", "故障工单", "list"],
   ["legacy", "工位工作台", "pc"],
   ["export", "工程进度导出", "flow"],
+  ["search", "历史检索", "scan"],
+  ["backup", "项目备份", "layers"],
 ];
 const paths = {
   grid: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
@@ -117,6 +119,8 @@ const projectFields = [
   ["startDate", "项目开始日期"],
   ["deadline", "预计交付日期"],
   ["notes", "项目备注"],
+  ["publicLabel", "对外项目代号（可选）"],
+  ["publicCustomer", "对外客户代号（可选）"],
 ];
 const stationFields = [
   ["name", "工位名称"],
@@ -187,6 +191,9 @@ function go(where) {
 }
 function enter(where) {
   route = where;
+  const [view, , day] = where.split("/");
+  const hasHistoryDate = view === "machine" && MachineData.validDate(day || "");
+  if (hasHistoryDate) machineUI.focusDate(day);
   const t = ["ticket","steps"].includes(where.split("/")[0]) ? ticket() : null;
   if (t) {
     stationId = t.stationId;
@@ -195,7 +202,8 @@ function enter(where) {
     remember();
   }
   render();
-  window.scrollTo(0, 0);
+  if (hasHistoryDate) $("#machine-history-filter")?.scrollIntoView();
+  else window.scrollTo(0, 0);
 }
 function selectBox(label, items, value, type) {
   return `<label class="switch">${icon(type === "project" ? "folder" : "layers")} ${label}<select aria-label="当前${label}" data-switch="${type}">${!items.length ? `<option value="">请选择</option>` : ""}${items.map((x) => `<option value="${esc(x.id)}" ${x.id === value ? "selected" : ""}>${esc(x.name)}</option>`).join("")}<option value="+">＋ 新建${label}</option></select></label>`;
@@ -203,7 +211,7 @@ function selectBox(label, items, value, type) {
 function render() {
   const part = route.split("/")[0];
   const active =
-    part === "ticket" ? "tickets" : part === "steps" ? "diagnose" : ["machine","closing"].includes(part) ? "home" : part === "week" ? "export" : part;
+    part === "ticket" ? "tickets" : part === "steps" ? "diagnose" : ["machine","closing","handoff"].includes(part) ? "home" : part === "week" ? "export" : part;
   let content;
   if (part === "projects") content = projects();
   else if (part === "tickets") content = tickets();
@@ -215,9 +223,12 @@ function render() {
   else if (part === "export") content = machineUI.exportView();
   else if (part === "closing") content = machineUI.closingView();
   else if (part === "week") content = machineUI.weekView();
+  else if (part === "search") content = machineUI.searchView();
+  else if (part === "backup") content = machineUI.backupView();
+  else if (part === "handoff") content = machineUI.handoffView(route.split("/")[1]);
   else content = machineUI.overview();
   $("#app").innerHTML =
-    `<aside><div class="brand"><span class="logo">${icon("scan")}</span><div><strong>视觉工作台</strong><small>VISION WORKBENCH</small></div></div>${navItems.map(([k, n, i], j) => (j === 0 ? '<div class="group">工作空间</div>' : k === "diagnose" ? '<div class="group">现场调试</div>' : "") + btn("nav", icon(i) + n, "nav " + (k === active ? "active" : ""), k)).join("")}<a class="nav" href="report-center.html">现场记录与旧日报</a><div class="sidefoot">${icon("pc")}<div>云端工作台<small>Vision Workbench · V1.3</small></div></div></aside><div class="main"><header>${["home","machine","export","closing","week"].includes(part) ? "" : selectBox("项目", db.projects, projectId, "project") + selectBox("工位", stations(), stationId, "station")}<span class="indicator"><i class="dot"></i>云端工作区</span>${btn("reload", "刷新", "plain smallbtn")}${btn("logout", "退出", "plain smallbtn")}</header><main>${content}</main></div>`;
+    `<aside><div class="brand"><span class="logo">${icon("scan")}</span><div><strong>视觉工作台</strong><small>VISION WORKBENCH</small></div></div>${navItems.map(([k, n, i], j) => (j === 0 ? '<div class="group">工作空间</div>' : k === "diagnose" ? '<div class="group">现场调试</div>' : "") + btn("nav", icon(i) + n, "nav " + (k === active ? "active" : ""), k)).join("")}<a class="nav" href="report-center.html">现场记录与旧日报</a><div class="sidefoot">${icon("pc")}<div>云端工作台<small>Vision Workbench · V1.4</small></div></div></aside><div class="main"><header>${["home","machine","export","closing","week","search","backup","handoff"].includes(part) ? "" : selectBox("项目", db.projects, projectId, "project") + selectBox("工位", stations(), stationId, "station")}<span class="indicator"><i class="dot"></i>云端工作区</span>${btn("reload", "刷新", "plain smallbtn")}${btn("logout", "退出", "plain smallbtn")}</header><main>${content}</main></div>`;
   draw();
 }
 function ticketRows(rows) {

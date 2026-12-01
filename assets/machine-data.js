@@ -7,6 +7,7 @@
     work: "今日工作", problem: "当前问题", plan: "明日计划", status: "任务状态",
     waitingFor: "在等谁", needs: "需要什么", followUp: "下次跟进时间",
     acceptanceOutcome: "验收结论", acceptanceEvidence: "验收结果",
+    shareWork: "对外工作摘要", shareIssue: "对外问题摘要", sharePlan: "对外下一步",
   };
   const coordinationFields = ["waitingFor", "needs", "followUp"];
   const clock = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });

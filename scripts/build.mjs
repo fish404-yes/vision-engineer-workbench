@@ -19,6 +19,7 @@ const files = [
   "assets/reports.js", "assets/report-center.js", "assets/report-center.css",
   "assets/machine-ui.js", "assets/machine-data.js", "assets/machine-excel.js", "assets/machine.css", "assets/progress-sync.js",
   "assets/machine-workflow.js", "assets/machine-workflow-ui.js",
+  "assets/machine-operations.js", "assets/machine-operations-ui.js", "assets/machine-backup.js",
   "assets/app-192.png", "assets/app-512.png",
 ];
 for (const file of files) await copyFile(new URL(file, root), new URL(file, target));

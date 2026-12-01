@@ -86,16 +86,16 @@
     return workbook;
   }
 
-  async function download(groups, date) {
-    await downloadRows(rowsFor(groups,date),date);
+  async function download(groups, date, audience) {
+    await downloadRows(rowsFor(groups,date),date,undefined,audience);
   }
 
-  async function downloadRows(rows,date, edition) {
+  async function downloadRows(rows,date, edition, audience) {
     const bytes = await buildRows(global.ExcelJS, rows).xlsx.writeBuffer();
     const url = URL.createObjectURL(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = "工程进度日报_" + date + (edition ? "_第" + edition + "版" : "") + ".xlsx";
+    anchor.download = "工程进度日报_" + date + (audience==="external" ? "_对外" : "") + (edition ? "_第" + edition + "版" : "") + ".xlsx";
     document.body.append(anchor);
     anchor.click();
     anchor.remove();

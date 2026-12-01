@@ -74,8 +74,8 @@
     function dayScope(filters, groups) {
       const selected = filters.machine ? groups.find(group=>group.machine.id===filters.machine) : null;
       return {
-        date:filters.date, projectId:filters.project, machineId:filters.machine,
-        projectName:db().projects.find(p=>p.id===filters.project)?.name || "全部项目",
+        date:filters.date, projectId:filters.project, machineId:filters.machine, audience:filters.audience,
+        projectName:filters.project && groups[0]?.project?.name ? groups[0].project.name : "全部项目",
         machineName:selected ? selected.machine.code + " · " + selected.machine.name : "全部机台",
       };
     }
@@ -92,7 +92,7 @@
     }
 
     function editions(filters) {
-      const key = workflow.scopeKey({date:filters.date,projectId:filters.project,machineId:filters.machine});
+      const key = workflow.scopeKey({date:filters.date,projectId:filters.project,machineId:filters.machine,audience:filters.audience});
       const entries = db().machineEditions.filter(row=>workflow.scopeKey(row.scope)===key).sort((a,b)=>b.number-a.number);
       return '<section class="card m-card"><div class="panelhead"><h2>此日期与范围的定稿</h2></div>' +
         (entries.length ? entries.map(row=>'<article class="wf-edition"><div><strong>第 '+row.number+' 版</strong>' +
@@ -109,7 +109,7 @@
         esc([scope.date,scope.projectName,scope.machineName,summary.length+" 台"].join(" · "))+'</p>' +
         '<button type="button" class="btn wf-copy-edition">复制定稿</button></div>' +
         '<label class="wide">定稿文本<textarea rows="8" readonly aria-label="定稿文本">' + esc(edition.text)+'</textarea></label>',
-        async () => { await host.loadExcel(); await excel.downloadRows(edition.rows,scope.date,edition.number); },
+        async () => { await host.loadExcel(); await excel.downloadRows(edition.rows,scope.date,edition.number,scope.audience); },
         form=>{ form.querySelector(".wf-copy-edition").onclick=()=>copy(edition.text,form.querySelector("textarea")); },
         {submitLabel:"下载定稿 Excel"});
     }

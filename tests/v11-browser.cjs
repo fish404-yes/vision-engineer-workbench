@@ -1,12 +1,13 @@
-/* V1.1 browser acceptance. Run after serving _dist at localhost:18767 with test build variables. */
+/* Browser acceptance. Run after building _dist with test build variables. */
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const os = require("node:os");
+const http = require("node:http");
 const { chromium } = require(process.env.PLAYWRIGHT_PATH ||
   require.resolve("playwright", { paths: [path.join(process.env.APPDATA || "", "npm/node_modules"), process.cwd()] }));
 const ExcelJS = require("exceljs");
-const base = process.env.V11_BASE || "http://127.0.0.1:18767/";
+let base = process.env.V11_BASE;
 const shanghai = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
 const day = shanghai.format(new Date());
 const previousDay = shanghai.format(new Date(Date.now() - 86400000));
@@ -303,9 +304,181 @@ async function shiftContinuity(browser) {
   console.log("PASS: 选择模板任务、复制结构、昨日计划确认或略过、验收拦截及回读、两版定稿与旧 Excel、按日期周摘要及手机视口");
 }
 
+async function operationsV14(browser) {
+  const web=await pageFor(browser,{width:1440,height:900},{clipboard:true});
+  const phone=await pageFor(browser,{width:390,height:844});
+  const modal=web.locator("#machine-editor");
+  const openMachine=(page,code)=>page.locator(".m-item").filter({hasText:code}).getByRole("button",{name:"查看机台",exact:true}).click();
+  const nodeRow=title=>web.locator(".ops-row").filter({hasText:title});
+  const machine=()=>snapshot.data.machines.find(row=>row.code==="A03");
+  const machineTask=()=>snapshot.data.machineTasks.find(row=>row.machineId===machine().id && row.title==="触发通讯");
+  await openMachine(web,"A03");
+  await click(web,"新增节点");
+  await edit(web,{title:"待完成联调",dueDate:previousDay});
+  await click(web,"新增节点");
+  await edit(web,{title:"试生产验证",dueDate:day,status:"blocked",result:"等待试产样品"});
+  await click(web,"机台总览");
+  await web.getByRole("heading",{name:"关键节点预警"}).waitFor();
+  await nodeRow("待完成联调").getByText("逾期",{exact:true}).waitFor();
+  await nodeRow("试生产验证").getByText("阻塞",{exact:true}).waitFor();
+  await openMachine(web,"A03");
+  await nodeRow("待完成联调").getByRole("button",{name:"编辑节点"}).click();
+  await modal.locator("[name=status]").selectOption("done");
+  await modal.locator("[name=completedDate]").fill(day);
+  await click(web,"保存");
+  await modal.getByText(/完成节点前/).waitFor();
+  await edit(web,{result:"实际触发联调通过"});
+  await click(web,"机台总览");
+  assert.equal(await nodeRow("待完成联调").count(),0);
+
+  await click(web,"工位工作台");
+  await click(web,"新建工单");
+  await edit(web,{title:"联调漏拍待复查",solution:"复核边沿接收",machineTaskId:machineTask().id});
+  await click(web,"机台总览");
+  await openMachine(web,"A03");
+  await click(web,"机台交接");
+  const handoff=await web.getByLabel("机台交接文本").inputValue();
+  assert.match(handoff,/试生产验证/);
+  assert.match(handoff,/开放 PLC 联调窗口/);
+  const links=web.getByRole("link",{name:/联调漏拍待复查/});
+  assert.ok(await links.count()>0);
+  await links.first().click();
+  await web.getByRole("heading",{name:"联调漏拍待复查"}).waitFor();
+  await click(web,"历史检索");
+  const form=web.locator("#ops-search");
+  await form.locator("[name=query]").fill("边沿 复查");
+  await form.locator("[name=type]").selectOption(machine().type);
+  await form.locator("[name=from]").fill(day);
+  await form.locator("[name=until]").fill(day);
+  await click(web,"搜索");
+  await nodeRow("联调漏拍待复查").getByRole("link",{name:"打开原记录"}).click();
+  await web.getByRole("heading",{name:"联调漏拍待复查"}).waitFor();
+  await click(web,"历史检索");
+  await form.locator("[name=query]").fill("发布后的补充进度");
+  await form.locator("[name=kind]").selectOption("机台进度");
+  await click(web,"搜索");
+  await nodeRow("上相机 Mark 点定位").getByRole("link",{name:"打开原记录"}).click();
+  assert.equal(await web.locator("#machine-history-filter [name=date]").inputValue(),day);
+
+  await click(web,"项目与工位");
+  await click(web,"编辑项目");
+  await edit(web,{publicLabel:"对外项目甲",publicCustomer:"对外客户甲"});
+  const privateWork="内部专用识别串：X-793";
+  const shareWork="已完成触发复核";
+  await click(web,"机台总览");
+  await openMachine(web,"A03");
+  await click(web,"编辑机台");
+  await modal.getByText("对外显示（可选）",{exact:true}).click();
+  await edit(web,{owner:"内部姓名-839",publicCode:"PUB-C",publicLabel:"对外设备",publicOwner:"班组甲"});
+  const taskCard=web.locator(".m-task").filter({has:web.getByText("触发通讯",{exact:true})}).first();
+  await taskCard.getByRole("button",{name:"编辑今日进度"}).click();
+  await modal.getByText("对外摘要（可选）",{exact:true}).click();
+  await edit(web,{work:privateWork,problem:"内部参数 721",shareWork,shareIssue:"等待验证材料",sharePlan:"确认样件后复测"});
+  await click(web,"工程进度导出");
+  assert.match(await web.getByLabel("精简日报文本").inputValue(),/X-793/);
+  await web.locator("#machine-export-filter [name=audience]").selectOption("external");
+  const outward=await web.getByLabel("精简日报文本").inputValue();
+  assert.match(outward,/对外客户甲/);
+  assert.match(outward,/PUB-C/);
+  assert.match(outward,/等待验证材料/);
+  assert.doesNotMatch(outward,/A03|匿名项目 A|触发通讯|X-793|内部参数|PLC 联调窗口|839/);
+  const requested=web.waitForEvent("download");
+  await click(web,"下载 Excel");
+  await modal.getByText(/对外版 · 机台任务明细/).waitFor();
+  await click(web,"确认下载");
+  const download=await requested;
+  assert.equal(download.suggestedFilename(),"工程进度日报_"+day+"_对外.xlsx");
+  const shareBook=new ExcelJS.Workbook();
+  await shareBook.xlsx.readFile(await download.path());
+  const cells=shareBook.worksheets.flatMap(sheet=>sheet.getSheetValues()).flat().filter(v=>typeof v==="string").join("|");
+  assert.match(cells,/对外设备 \/ 班组甲/);
+  assert.match(cells,/等待验证材料/);
+  assert.doesNotMatch(cells,/A03|X-793|内部参数|839|匿名项目 A/);
+  await click(web,"保存定稿");
+  await click(web,"确认保存定稿");
+  await modal.waitFor({state:"hidden"});
+  assert.equal(snapshot.data.machineEditions.at(-1).scope.audience,"external");
+  assert.doesNotMatch(snapshot.data.machineEditions.at(-1).text,/X-793/);
+
+  const rootId=snapshot.data.projects[0].id;
+  await web.locator("#machine-export-filter [name=project]").selectOption(rootId);
+  await click(web,"保存定稿");
+  await click(web,"确认保存定稿");
+  await modal.waitFor({state:"hidden"});
+  assert.equal(snapshot.data.machineEditions.at(-1).scope.projectId,rootId);
+
+  await click(web,"项目备份");
+  const exportWaiting=web.waitForEvent("download");
+  await click(web,"下载备份");
+  const exported=JSON.parse(await fs.readFile(await (await exportWaiting).path(),"utf8"));
+  assert.equal(exported.data.projects.length,1);
+  assert.equal(exported.data.projects[0].name,"匿名项目 A");
+  assert.equal(exported.data.machines.length,3);
+  assert.ok(!exported.data.machines.some(row=>row.code==="A04"));
+  assert.equal(exported.data.machineEditions.length,1);
+  assert.ok(!exported.data.machineEditions.some(row=>!row.scope.projectId && !row.scope.machineId));
+  assert.ok(exported.data.tickets.some(row=>row.title==="联调漏拍待复查"));
+  const target=exported.data.machineProgress.find(row=>row.taskId===machineTask().id && row.date===day);
+  const oldDay=new Date(day+"T00:00:00Z");
+  oldDay.setUTCDate(oldDay.getUTCDate()-9);
+  const missing={...target,date:oldDay.toISOString().slice(0,10),work:"备份恢复样例"};
+  const originalCount=snapshot.data.machineProgress.length;
+  exported.data.machineProgress.push(missing);
+  exported.data.projects[0].name="备份中的不同名称";
+  await web.locator("#ops-backup-file").setInputFiles({
+    name:"workbench-test.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(exported))
+  });
+  await web.getByText("备份中的不同名称｜恢复预览").waitFor();
+  const projectCounts=await web.locator(".ops-backup-table tr").filter({hasText:/^项目/}).locator("td").allTextContents();
+  assert.deepEqual(projectCounts,["项目","0","0","1"]);
+  await web.getByText("查看恢复明细",{exact:true}).click();
+  await web.locator(".ops-restore-preview").getByText(/进度 · 触发通讯/).first().waitFor();
+  await web.locator(".ops-restore-preview").getByText(/当前记录与备份不同/).waitFor();
+  assert.equal(snapshot.data.machineProgress.length,originalCount);
+  await click(web,"确认恢复");
+  await click(web,"恢复缺失记录");
+  await web.getByText("已恢复 1 条记录。").waitFor();
+  assert.equal(snapshot.data.machineProgress.length,originalCount+1);
+  assert.equal(snapshot.data.projects[0].name,"匿名项目 A");
+  assert.ok(snapshot.data.machineProgress.some(row=>row.work==="备份恢复样例"));
+  await web.locator("#ops-backup-file").setInputFiles({
+    name:"invalid.json",mimeType:"application/json",buffer:Buffer.from('{"format":"wrong"}')
+  });
+  await web.getByText(/文件格式不匹配/).waitFor();
+  assert.equal(snapshot.data.machineProgress.length,originalCount+1);
+
+  await click(phone,"刷新");
+  await openMachine(phone,"A03");
+  await click(phone,"机台交接");
+  assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+  console.log("PASS: 节点预警和完工条件、机台交接原链接、筛选检索、对外 Excel 字段隔离和定稿、项目备份范围与增量恢复、手机布局");
+}
+
+async function localPreview() {
+  const root=path.resolve("_dist");
+  const mime={html:"text/html; charset=utf-8",js:"text/javascript; charset=utf-8",css:"text/css; charset=utf-8",
+    json:"application/json; charset=utf-8",png:"image/png",webmanifest:"application/manifest+json"};
+  const server=http.createServer(async (request,response)=>{
+    try {
+      const pathname=decodeURIComponent(new URL(request.url,"http://127.0.0.1").pathname);
+      const target=path.resolve(root,"."+ (pathname==="/" ? "/index.html" : pathname));
+      if (!target.startsWith(root+path.sep)) { response.writeHead(403).end(); return; }
+      const bytes=await fs.readFile(target);
+      response.writeHead(200,{"Content-Type":mime[path.extname(target).slice(1)] || "application/octet-stream"}).end(bytes);
+    } catch {
+      response.writeHead(404).end();
+    }
+  });
+  await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(0,"127.0.0.1",resolve);});
+  base="http://127.0.0.1:"+server.address().port+"/";
+  return server;
+}
+
 async function main() {
-  const browser = await chromium.launch({channel:process.env.V11_BROWSER || "chrome"});
+  const server=base ? null : await localPreview();
+  let browser;
   try {
+    browser=await chromium.launch({channel:process.env.V11_BROWSER || "chrome"});
     const desktop=await pageFor(browser,{width:1440,height:920},{clipboard:true});
     await click(desktop,"项目与工位");
     await click(desktop,"建立首个项目");
@@ -430,11 +603,13 @@ async function main() {
     assert.ok(phoneBook.worksheets[1].getColumn(1).values.includes("匿名项目 B"));
     await fieldWorkflow(browser);
     await shiftContinuity(browser);
+    await operationsV14(browser);
     assert.deepEqual(errors,[]);
     console.log("PASS: 项目、3 机台、6 任务、当日覆盖、补录、历史、真实 Excel、手机布局、双上下文同步、关联工单与排查、归档保留记录");
     console.log(sample);
   } finally {
-    await browser.close();
+    await browser?.close();
+    if (server) await new Promise(resolve=>server.close(resolve));
   }
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

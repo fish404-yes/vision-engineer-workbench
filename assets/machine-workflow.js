@@ -79,7 +79,7 @@
     } };
   }
 
-  const scopeKey = ({date,projectId,machineId}) => JSON.stringify([date,projectId,machineId]);
+  const scopeKey = ({date,projectId,machineId,audience}) => JSON.stringify([date,projectId,machineId,audience || "internal"]);
 
   function saveEdition(db, scope, rows, reportText) {
     if (!rows.summary.length) throw Error("所选范围暂无机台。");

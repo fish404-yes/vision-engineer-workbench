@@ -13,7 +13,7 @@
     const b = (action, label, id="", primary=false) => '<button type="button" class="btn' + (primary ? ' primary' : '') +
       '" data-m="' + action + '" data-id="' + esc(id) + '">' + esc(label) + '</button>';
     const home = { project:"", query:"", status:"" };
-    const filters = { date:data.today(), project:"", machine:"" };
+    const filters = { date:data.today(), project:"", machine:"", audience:"internal" };
     let activeDate = "";
     let detailQuery = "";
 
@@ -44,7 +44,7 @@
       ];
       return heading("今日机台概览", data.today(), b("closing","收工检查") + b("machine-new","新增机台","",true)) +
         draftList() + '<div class="m-kpis">' + totals.map(([name,count]) => '<div><strong>' + count + '</strong><span>' + name + '</span></div>').join("") + '</div>' +
-        journey.todayPlans(visible,data.today()) + '<section class="card m-card"><div class="panelhead"><h2>机台列表</h2></div><form id="machine-filter" class="m-filters">' +
+        ops.alertPanel(rows,data.today()) + journey.todayPlans(visible,data.today()) + '<section class="card m-card"><div class="panelhead"><h2>机台列表</h2></div><form id="machine-filter" class="m-filters">' +
         '<label>项目<select name="project">' + projectOptions(home.project) + '</select></label>' +
         '<label>机台编号或名称<input name="query" value="' + esc(home.query) + '" placeholder="例如 A01"></label>' +
         '<label>任务状态<select name="status">' + opt("","全部状态",home.status) + choices(data.statuses,home.status) + '</select></label>' +
@@ -86,10 +86,10 @@
       const history = db.machineProgress.filter(row => row.machineId === machineId && (!activeDate || row.date === activeDate))
         .slice().sort((a,b) => b.date.localeCompare(a.date) || b.updatedAt.localeCompare(a.updatedAt));
       return heading(machine.code + " · " + machine.name, [project?.name,machine.type,machine.stage,data.machineStates[machine.status],machine.owner].filter(Boolean).join(" · "),
-        b("home","返回列表") + b("machine-edit","编辑机台",machine.id) + b("apply-template","套用模板",machine.id) +
+        b("home","返回列表") + b("handoff","机台交接",machine.id) + b("machine-edit","编辑机台",machine.id) + b("apply-template","套用模板",machine.id) +
         (all.some(task=>!task.archivedAt) ? b("save-template","存为模板",machine.id) : "") +
         b("task-new","新增调试任务",machine.id,true)) +
-        (machine.notes ? '<div class="m-note">' + esc(machine.notes) + '</div>' : '') +
+        (machine.notes ? '<div class="m-note">' + esc(machine.notes) + '</div>' : '') + ops.milestonePanel(machine) +
         '<section class="card m-card"><div class="panelhead"><h2>调试任务</h2></div>' +
         '<form id="machine-task-filter" class="m-filters"><label>任务名称<input name="query" value="' + esc(detailQuery) +
         '"></label><button class="btn" type="submit">查询任务</button></form>' + (entries.length ? entries.map(taskRow).join("") : noItems("暂无符合条件的调试任务。")) +
@@ -136,7 +136,8 @@
     }
 
     function selectedGroups() {
-      return data.scope(getDb(), filters.date, filters.project, filters.machine);
+      const groups = data.scope(getDb(),filters.date,filters.project,filters.machine);
+      return filters.audience==="external" ? global.MachineOperations.publicGroups(getDb(),groups) : groups;
     }
 
     function closingView() {
@@ -175,7 +176,10 @@
         '<label>项目<select name="project">' + projectOptions(filters.project) + '</select></label>' +
         '<label>机台<select name="machine">' + opt("","全部机台",filters.machine) + selected.map(row =>
           opt(row.id, row.code + " · " + row.name + (filters.project ? "" : " · " + db.projects.find(p=>p.id===row.projectId)?.name), filters.machine)).join("") +
-        '</select></label><button class="btn" type="submit">应用筛选</button></form><div class="m-filter-foot"><span>' +
+        '</select></label>' + select("audience","导出版本",choices({internal:"内部版",external:"对外版"},filters.audience)) +
+        '<button class="btn" type="submit">应用筛选</button></form>' +
+        (filters.audience==="external" ? '<p class="ops-foot wf-muted">预览仅显示已填写的对外代号和对外摘要。请核对内容适合发送。</p>' : "") +
+        '<div class="m-filter-foot"><span>' +
         groups.length + ' 台机台 · ' + logs + ' 条云端记录</span><div class="m-actions">' + b("finalize","保存定稿") +
         b("excel","下载 Excel","",true) + '</div></div></section>' +
         '<section class="card m-card"><div class="panelhead"><h2>机台汇总预览</h2></div>' +
@@ -198,14 +202,15 @@
       const groups = selectedGroups();
       if (!groups.length) return host.toast("所选范围暂无机台。");
       const date = filters.date;
-      const project = getDb().projects.find(row=>row.id===filters.project)?.name || "全部项目";
-      const machine = getDb().machines.find(row=>row.id===filters.machine);
+      const audience = filters.audience;
+      const project = filters.project && groups[0]?.project?.name ? groups[0].project.name : "全部项目";
+      const machine = groups.find(row=>row.machine.id===filters.machine)?.machine;
       editor("确认导出 Excel", '<div class="wide m-export-confirm"><p>日期 · <strong>' + esc(date) +
         '</strong></p><p>项目 · ' + esc(project) + '</p><p>机台 · ' +
         esc(machine ? machine.code + " · " + machine.name : "所选项目的全部机台") + '（' + groups.length +
-        ' 台）</p><p>包含机台任务明细及机台汇总。</p></div>', async () => {
+        ' 台）</p><p>' + (audience==="external" ? "对外版" : "内部版") + ' · 机台任务明细及机台汇总。</p></div>', async () => {
           await host.loadExcel();
-          await global.MachineExcel.download(groups,date);
+          await global.MachineExcel.download(groups,date,audience);
         }, null, { submitLabel:"确认下载" });
     }
 
@@ -262,7 +267,11 @@
         (machine ? '' : select("projectId","所属项目",projects)) + input("code","机台编号",draft.code,"required maxlength=32") +
         input("name","机台名称",draft.name,"required maxlength=100") + input("type","设备类型",draft.type,"maxlength=80") +
         input("stage","当前调试阶段",draft.stage,"maxlength=80") + select("status","机台状态",choices(data.machineStates,draft.status)) +
-        input("owner","负责人",draft.owner,"maxlength=80") + area("notes","备注",draft.notes,"maxlength=1500"),
+        input("owner","负责人",draft.owner,"maxlength=80") + area("notes","备注",draft.notes,"maxlength=1500") +
+        '<details class="wide ops-share"><summary>对外显示（可选）</summary>' +
+        input("publicCode","对外机台代号",draft.publicCode,"maxlength=80") +
+        input("publicLabel","对外机台名称",draft.publicLabel,"maxlength=100") +
+        input("publicOwner","对外负责人代号",draft.publicOwner,"maxlength=80")+'</details>',
         values => host.save(next => {
           const row = {...draft,...values,createdAt:draft.createdAt || new Date().toISOString()};
           if (!row.code || !row.name) throw Error("请填写机台编号和名称。");
@@ -289,7 +298,8 @@
         input("title","任务名称",draft.title,"required maxlength=120") + select("stationId","关联项目工位",stationOptions(machine.projectId,draft.stationId)) +
         input("stationLabel","工位名称（可选）",draft.stationLabel,"maxlength=80") +
         select("status","任务状态",choices(data.statuses,draft.status)) + input("order","显示顺序",draft.order,"type=number min=1 max=10000 step=1 required") +
-        area("acceptanceCriteria","关键任务验收条件（可选）",draft.acceptanceCriteria,"maxlength=1000 rows=2"),
+        area("acceptanceCriteria","关键任务验收条件（可选）",draft.acceptanceCriteria,"maxlength=1000 rows=2") +
+        input("publicLabel","对外任务名称（可选）",draft.publicLabel,"maxlength=100"),
         values => host.save(next => {
           if (!values.title) throw Error("请填写任务名称。");
           if (values.status !== draft.status) {
@@ -357,6 +367,7 @@
         const values = draft?.values || current || {status:data.statusAt(getDb(),task,date)};
         form.elements.date.value = date;
         for (const key of Object.keys(data.progressFields)) form.elements[key].value = values[key] || "";
+        form.querySelector(".ops-share").open = Boolean(values.shareWork || values.shareIssue || values.sharePlan);
         const standard = data.acceptanceFor(task,current,date);
         const acceptanceBox = form.querySelector(".wf-acceptance");
         acceptanceBox.hidden = !standard && !values.acceptanceOutcome && !values.acceptanceEvidence;
@@ -389,6 +400,10 @@
         '<fieldset class="wf-acceptance wide" hidden><legend>任务验收</legend><p class="wf-standard"></p>' +
         select("acceptanceOutcome","验收结论",choices(acceptance,"")) +
         area("acceptanceEvidence","验收结果","","maxlength=2000 rows=2") + '</fieldset>' +
+        '<details class="wide ops-share"><summary>对外摘要（可选）</summary>' +
+        area("shareWork","对外工作摘要","","maxlength=1200 rows=2") +
+        area("shareIssue","对外问题摘要","","maxlength=1200 rows=2") +
+        area("sharePlan","对外下一步","","maxlength=1200 rows=2")+'</details>' +
         '<p class="m-draft-state wide" role="status"></p><section class="m-conflict wide" aria-label="版本差异" hidden></section>',
         async (values,form) => {
           if (confirmChoice) { panel(form).querySelector("button").focus(); return false; }
@@ -462,8 +477,12 @@
       ...host, stamp:host.formatStamp, button:b, heading, editor, copy:copyText,
       select, input, area, option:opt,
     });
+    const ops = global.MachineOperationsUI.create({
+      ...host, button:b, heading, editor, copy:copyText, select, input, area, option:opt,
+    });
     const actions = {
       ...journey.actions,
+      ...ops.actions,
       finalize: () => journey.finalize(filters,selectedGroups()),
       home: () => host.go("home"),
       "machine-view": id => { activeDate = detailQuery = ""; host.go("machine/" + id); },
@@ -507,7 +526,7 @@
       host.render();
     });
     document.addEventListener("change", event => {
-      if (event.target.closest("#machine-export-filter") && ["project","machine","date"].includes(event.target.name)) {
+      if (event.target.closest("#machine-export-filter") && ["project","machine","date","audience"].includes(event.target.name)) {
         if (event.target.name === "project") filters.machine = "";
         if (event.target.name !== "date" || (data.validDate(event.target.value) && event.target.value <= data.today())) {
           filters[event.target.name] = event.target.value;
@@ -516,7 +535,11 @@
       }
     });
     window.addEventListener("ve:signout", sync.clear);
-    return { overview, detail, exportView, closingView, weekView:journey.weekView, hasDrafts:()=>sync.list().length > 0 };
+    return {
+      overview, detail, exportView, closingView, weekView:journey.weekView,
+      searchView:ops.searchView, backupView:ops.backupView, handoffView:ops.handoffView,
+      focusDate:date=>{activeDate=date;}, hasDrafts:()=>sync.list().length > 0,
+    };
   }
 
   global.MachineUI = { create };
