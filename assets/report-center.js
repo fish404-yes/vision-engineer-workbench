@@ -19,7 +19,7 @@
   const stateNames = { planned: "计划", doing: "进行中", open: "待处理", verify: "待验证", done: "已完成", resolved: "已解决" };
   const types = { station: "工位工作", check: "调试检查", issue: "故障工单", parameter: "参数变更", test: "测试验收" };
   const dialog = $("#dialog");
-  let db, revision, projectId, date = localDate(), stationId = "", view = "overview";
+  let db, revision, projectId, date = localDate(), stationId = "", view = "ledger";
   let dialogDirty = false, saving = false, toastTimer;
   const project = () => db.projects.find(row => row.id === projectId);
   const stations = () => db.stations.filter(row => row.projectId === projectId);
@@ -93,9 +93,9 @@
     target.append(row);
   }
   function render() {
-    const titles = { overview: "汇报总览", ledger: "现场记录", history: "历史汇报" };
+    const titles = { overview: "项目概况", ledger: "现场记录", history: "历史汇报" };
     $("#crumb").textContent = titles[view];
-    $("#pageTitle").textContent = view === "overview" ? "工程进度与领导汇报中心" : titles[view];
+    $("#pageTitle").textContent = titles[view];
     document.querySelectorAll("[data-view]").forEach(node => {
       node.classList.toggle("active", node.dataset.view === view);
       node.setAttribute("aria-current", node.dataset.view === view ? "page" : "false");
@@ -112,7 +112,6 @@
     $("#hero-project").textContent = project() ? "编辑项目与状态" : "新建项目";
     $("#hero-state").className = "pill " + data.status;
     $("#hero-state").textContent = data.statusLabel;
-    $("#scopeLabel").textContent = station() ? "执行日报 · " + station().name : "项目全部工位";
     $("#stats").replaceChildren(...[["今日完成","done"],["进行中","doing"],["待验证","verify"],["未解决问题","issues"]].map(([name,key]) => {
       const card = el("div", undefined, "stat");
       const label = el("div");
@@ -232,19 +231,13 @@
     update();
     dialog.showModal();
   }
-  function generate(kind) {
-    if (!project()) { entry("project"); return; }
-    const scope = kind === "pm" && station() ? station().name : "项目整体";
-    reportDialog({ projectId, date, stationId: kind === "pm" ? stationId : "", scope,
-      kind, projectName: project().name, fields: aggregate()[kind] });
-  }
   $("#hero-project").onclick = () => entry("project", projectId);
   $("#addStation").onclick = () => entry("station");
   $("#addRecord").onclick = () => entry("record");
   $("#manageRecords").onclick = () => entry("records");
   $("#help").onclick = () => {
     dialog.replaceChildren(el("div", "使用说明", "dialog-head"),
-      el("div", "建立匿名项目与工位，记录实际工作或计划。生成汇报后可调整每项内容，确认保存后可按日期查阅。正式记录需等待云端确认。", "dialog-body"),
+      el("div", "现场记录可关联机台任务。历史汇报可按日期查看。新的精简日报和 Excel 由机台进度生成。", "dialog-body"),
       button("关闭", close));
     dialog.showModal();
   };
@@ -261,7 +254,6 @@
   };
   $("#allDates").onchange = render;
   document.querySelectorAll("[data-view]").forEach(node => { node.onclick = () => changeView(node.dataset.view); });
-  document.querySelectorAll("[data-report]").forEach(node => { node.onclick = () => generate(node.dataset.report); });
   dialog.oncancel = event => { event.preventDefault(); close(); };
   dialog.onclose = () => { dialogDirty = false; };
   window.addEventListener("afterprint", () => { document.body.classList.remove("printing"); $("#print").replaceChildren(); });
@@ -271,5 +263,11 @@
       event.returnValue = "";
     }
   });
-  Cloud.connect(install);
+  Cloud.connect(snapshot => {
+    const context = new URLSearchParams(location.search);
+    const existing = snapshot.data.records.find(row => row.id === context.get("record") && row.projectId === context.get("project"));
+    if (existing) projectId = existing.projectId;
+    install(snapshot);
+    if (existing) entry("record", existing.id);
+  });
 })();

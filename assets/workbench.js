@@ -3,10 +3,12 @@ const $ = (s) => document.querySelector(s);
 const statuses = ["待排查", "处理中", "待验证", "已解决", "暂缓"];
 const outcomes = ["正常", "异常", "待复核", "不适用"];
 const navItems = [
-  ["home", "工作总览", "grid"],
+  ["home", "机台总览", "grid"],
   ["projects", "项目与工位", "folder"],
   ["diagnose", "故障快速排查", "scan"],
   ["tickets", "故障工单", "list"],
+  ["legacy", "工位工作台", "pc"],
+  ["export", "工程进度导出", "flow"],
 ];
 const paths = {
   grid: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
@@ -110,6 +112,11 @@ const projectFields = [
   ["customer", "客户"],
   ["equipment", "设备"],
   ["line", "产线"],
+  ["projectCode", "项目编号"],
+  ["location", "项目地点（非敏感）"],
+  ["startDate", "项目开始日期"],
+  ["deadline", "预计交付日期"],
+  ["notes", "项目备注"],
 ];
 const stationFields = [
   ["name", "工位名称"],
@@ -147,7 +154,7 @@ function normalize() {
 }
 async function load() {
   const snapshot = await Cloud.load();
-  db = snapshot.data;
+  db = MachineData.normalize(snapshot.data);
   revision = snapshot.revision;
   normalize();
 }
@@ -156,6 +163,7 @@ async function save(change) {
   busy = true;
   $("#app").inert = true;
   $("#editor").inert = true;
+  $("#machine-editor").inert = true;
   try {
     const next = structuredClone(db);
     change(next);
@@ -167,6 +175,7 @@ async function save(change) {
     busy = false;
     $("#app").inert = false;
     $("#editor").inert = false;
+    $("#machine-editor").inert = false;
   }
 }
 function go(where) {
@@ -178,7 +187,7 @@ function go(where) {
 }
 function enter(where) {
   route = where;
-  const t = ticket();
+  const t = ["ticket","steps"].includes(where.split("/")[0]) ? ticket() : null;
   if (t) {
     stationId = t.stationId;
     projectId = get("stations", stationId).projectId;
@@ -194,16 +203,19 @@ function selectBox(label, items, value, type) {
 function render() {
   const part = route.split("/")[0];
   const active =
-    part === "ticket" ? "tickets" : part === "steps" ? "diagnose" : part;
+    part === "ticket" ? "tickets" : part === "steps" ? "diagnose" : part === "machine" ? "home" : part;
   let content;
   if (part === "projects") content = projects();
   else if (part === "tickets") content = tickets();
   else if (part === "diagnose") content = diagnose();
   else if (part === "ticket" && ticket()) content = showTicket(ticket());
   else if (part === "steps" && ticket()?.path) content = steps(ticket());
-  else content = home();
+  else if (part === "legacy") content = home();
+  else if (part === "machine") content = machineUI.detail(route.split("/")[1]);
+  else if (part === "export") content = machineUI.exportView();
+  else content = machineUI.overview();
   $("#app").innerHTML =
-    `<aside><div class="brand"><span class="logo">${icon("scan")}</span><div><strong>视觉工作台</strong><small>VISION WORKBENCH</small></div></div>${navItems.map(([k, n, i], j) => (j === 0 ? '<div class="group">工作空间</div>' : j === 2 ? '<div class="group">现场调试</div>' : "") + btn("nav", icon(i) + n, "nav " + (k === active ? "active" : ""), k)).join("")}<a class="nav" href="report-center.html">工程进度与领导汇报</a><div class="sidefoot">${icon("pc")}<div>云端工作台<small>Vision Workbench · V1.0</small></div></div></aside><div class="main"><header>${selectBox("项目", db.projects, projectId, "project")}${selectBox("工位", stations(), stationId, "station")}<span class="indicator"><i class="dot"></i>云端工作区</span>${btn("reload", "刷新", "plain smallbtn")}${btn("logout", "退出", "plain smallbtn")}</header><main>${content}</main></div>`;
+    `<aside><div class="brand"><span class="logo">${icon("scan")}</span><div><strong>视觉工作台</strong><small>VISION WORKBENCH</small></div></div>${navItems.map(([k, n, i], j) => (j === 0 ? '<div class="group">工作空间</div>' : k === "diagnose" ? '<div class="group">现场调试</div>' : "") + btn("nav", icon(i) + n, "nav " + (k === active ? "active" : ""), k)).join("")}<a class="nav" href="report-center.html">现场记录与旧日报</a><div class="sidefoot">${icon("pc")}<div>云端工作台<small>Vision Workbench · V1.1</small></div></div></aside><div class="main"><header>${["home","machine","export"].includes(part) ? "" : selectBox("项目", db.projects, projectId, "project") + selectBox("工位", stations(), stationId, "station")}<span class="indicator"><i class="dot"></i>云端工作区</span>${btn("reload", "刷新", "plain smallbtn")}${btn("logout", "退出", "plain smallbtn")}</header><main>${content}</main></div>`;
   draw();
 }
 function ticketRows(rows) {
@@ -318,6 +330,12 @@ function diagnose() {
 }
 function showTicket(t) {
   const results = (t.path || []).filter((s) => t.results?.[s.id]);
+  const task = get("machineTasks", t.machineTaskId);
+  const linkedTask = task ? '<section class="card pad stack"><strong>关联调试任务 · ' + esc(task.title) + '</strong>' +
+    '<div class="buttons">' + btn("nav","查看机台","btn","machine/" + task.machineId) +
+    (t.status === "已解决" && t.verification?.trim() && !task.archivedAt
+      ? '<button type="button" class="btn primary" data-m="progress" data-id="' + esc(task.id) + '">填写验证后进度</button>' : "") +
+    '</div></section>' : "";
   return (
     btn("nav", "← 返回工单", "crumb plain", "tickets") +
     title(
@@ -325,7 +343,7 @@ function showTicket(t) {
       code(t) + " · " + get("stations", t.stationId).name,
       btn("editTicket", "编辑工单", "btn primary"),
     ) +
-    `<div class="stack">${panel("故障处理记录", `<div class="pad">${detail(ticketFields.slice(1), t)}</div>`, badge(t.status))}${panel(
+    `<div class="stack">${linkedTask}${panel("故障处理记录", `<div class="pad">${detail(ticketFields.slice(1), t)}</div>`, badge(t.status))}${panel(
       "规则排查记录",
       `<div class="pad">${
         t.path
@@ -384,7 +402,17 @@ function steps(t) {
 }
 function field(k, label, obj) {
   const value = esc(obj[k] || "");
+  if (k === "machineTaskId") {
+    const linkedProject = get("stations", obj.stationId)?.projectId || projectId;
+    const linkedTasks = db.machineTasks.filter(task => task.projectId === linkedProject &&
+      (!task.archivedAt || task.id === obj.machineTaskId) &&
+      (!task.stationId || task.stationId === obj.stationId || task.id === obj.machineTaskId));
+    return '<label class="field">关联机台任务<select name="machineTaskId"><option value="">不关联</option>' +
+      linkedTasks.map(task => '<option value="' + esc(task.id) + '"' + (obj.machineTaskId === task.id ? " selected" : "") + '>' +
+        esc(get("machines",task.machineId)?.code + " · " + task.title) + '</option>').join("") + '</select></label>';
+  }
   const multi = [
+    "notes",
     "title",
     "impact",
     "cause",
@@ -392,7 +420,7 @@ function field(k, label, obj) {
     "solution",
     "verification",
   ].includes(k);
-  return `<label class="field ${multi ? "wide" : ""}">${label}${["name", "title", "time"].includes(k) ? " *" : ""}${k === "status" ? `<select name="status">${statuses.map((s) => `<option ${obj.status === s ? "selected" : ""}>${s}</option>`).join("")}</select>` : multi ? `<textarea name="${k}" ${k === "title" ? "required" : ""}>${value}</textarea>` : `<input name="${k}" value="${value}" type="${k === "time" ? "datetime-local" : "text"}" ${["name", "time"].includes(k) ? "required" : ""}>`}</label>`;
+  return `<label class="field ${multi ? "wide" : ""}">${label}${["name", "title", "time"].includes(k) ? " *" : ""}${k === "status" ? `<select name="status">${statuses.map((s) => `<option ${obj.status === s ? "selected" : ""}>${s}</option>`).join("")}</select>` : multi ? `<textarea name="${k}" ${k === "title" ? "required" : ""}>${value}</textarea>` : `<input name="${k}" value="${value}" type="${k === "time" ? "datetime-local" : ["startDate","deadline"].includes(k) ? "date" : "text"}" ${["name", "time"].includes(k) ? "required" : ""}>`}</label>`;
 }
 function form(name, fields, obj, onSave) {
   const d = $("#editor");
@@ -413,6 +441,9 @@ function recordForm(table, obj, fields, name, after, extra) {
   form(name, fields, obj, async (values) => {
     const row = { ...obj, ...values, updated: stamp() };
     if (table === "tickets") {
+      if (row.machineTaskId && row.status === "已解决" && !row.verification?.trim()) {
+        throw Error("请先记录验证结果，再由你确认工单已解决。");
+      }
       if (row.status === "已解决") row.resolvedDate = obj.resolvedDate || today();
       else delete row.resolvedDate;
     }
@@ -481,6 +512,7 @@ function ticketForm(old) {
       ticketFields[1],
       ["status", "工单状态"],
       ...ticketFields.slice(2),
+      ["machineTaskId", "关联机台任务"],
     ],
     old ? "编辑工单" : "新建工单",
     (r) => go("ticket/" + r.id),
@@ -556,6 +588,7 @@ async function run(action, key) {
             ["title", "故障现象"],
             ["time", "发生时间"],
             ["impact", "现场影响"],
+            ["machineTaskId", "关联机台任务"],
           ],
           obj,
           async (v) => {
@@ -567,7 +600,7 @@ async function run(action, key) {
               path,
               results: {},
               cursor: 0,
-              status: "处理中",
+              status: old?.status === "已解决" ? old.status : "处理中",
               updated: stamp(),
             };
             await save((next) => {
@@ -658,9 +691,10 @@ document.addEventListener("change", async (e) => {
   }
 });
 document.addEventListener("submit", async (e) => {
+  const formEl = e.target;
+  if (!formEl.closest("#editor") && formEl.id !== "stepForm") return;
   e.preventDefault();
   if (busy) return;
-  const formEl = e.target;
   const values = Object.fromEntries(
     [...new FormData(formEl)].map(([k, v]) => [k, v.trim()]),
   );
@@ -704,15 +738,33 @@ window.addEventListener("popstate", () => {
     return;
   }
   if ($("#editor").open) closeDialog(true);
+  if ($("#machine-editor").open) $("#machine-editor").close();
   dirty = false;
   attach = "";
   enter(location.hash.slice(1) || "home");
+});
+let excelReady;
+const machineUI = MachineUI.create({
+  db: () => db, project: () => projectId, esc, render, save, go, toast,
+  projectForm: () => projectForm(), setDirty: value => { dirty = value; },
+  formatStamp: value => new Date(value).toLocaleString("zh-CN", { timeZone:"Asia/Shanghai", hour12:false }),
+  loadExcel: () => {
+    if (globalThis.ExcelJS) return Promise.resolve();
+    excelReady ??= new Promise((resolve,reject) => {
+      const script = document.createElement("script");
+      script.src = "assets/exceljs.js";
+      script.onload = () => globalThis.ExcelJS ? resolve() : reject(Error("Excel 组件加载失败。"));
+      script.onerror = () => reject(Error("Excel 组件加载失败，请检查网络后重试。"));
+      document.head.append(script);
+    }).catch(error => { excelReady = undefined; throw error; });
+    return excelReady;
+  },
 });
 Cloud.connect(async (snapshot) => {
   try {
     [projectId, stationId] = JSON.parse(localStorage.getItem("ve.context") || "[]");
   } catch {}
-  db = snapshot.data;
+  db = MachineData.normalize(snapshot.data);
   revision = snapshot.revision;
   normalize();
   const response = await fetch("assets/rules.json");

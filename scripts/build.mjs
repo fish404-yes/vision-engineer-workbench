@@ -16,10 +16,12 @@ const files = [
   "assets/cloud.js", "assets/cloud.css", "assets/workbench.js", "assets/workbench.css",
   "assets/rules.json", "assets/camera.png", "assets/records.js", "assets/records.css",
   "assets/reports.js", "assets/report-center.js", "assets/report-center.css",
+  "assets/machine-ui.js", "assets/machine-data.js", "assets/machine-excel.js", "assets/machine.css",
   "assets/app-192.png", "assets/app-512.png",
 ];
 for (const file of files) await copyFile(new URL(file, root), new URL(file, target));
 await copyFile(new URL("node_modules/@supabase/supabase-js/dist/umd/supabase.js", root), new URL("assets/supabase.js", target));
+await copyFile(new URL("node_modules/exceljs/dist/exceljs.min.js", root), new URL("assets/exceljs.js", target));
 await writeFile(new URL("assets/config.js", target), "window.VISION_CONFIG = " + JSON.stringify({ url, key }) + ";\n");
 await writeFile(new URL(".nojekyll", target), "");
 if (!url) console.log("Built setup screen. Configure Supabase variables before enabling sign-in.");

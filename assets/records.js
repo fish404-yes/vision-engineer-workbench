@@ -160,7 +160,17 @@
       openForm(original ? '编辑现场记录' : '新增现场记录','records',original,(f,r) => {
         f.append(make('p','wb-entry-context',project.name));
         const type = field(f,'type','记录来源',r.type || 'station',{choices:types,required:true});
-        field(f,'stationId','所属工位',r.stationId ?? stationId,{choices:{'':'项目级记录',...stationNames}});
+        const station = field(f,'stationId','所属工位',r.stationId ?? stationId,{choices:{'':'项目级记录',...stationNames}});
+        const links = (db.machineTasks || []).filter(task => task.projectId === projectId &&
+          (!task.archivedAt || task.id === r.machineTaskId));
+        const task = field(f,'machineTaskId','关联机台任务',r.machineTaskId,{choices:{'':'不关联'}});
+        const taskChoice = () => ({
+          '':'不关联',
+          ...Object.fromEntries(links.filter(t => !station.value || !t.stationId || t.stationId === station.value || t.id === r.machineTaskId)
+            .map(t => [t.id, (db.machines || []).find(m => m.id === t.machineId)?.code + ' · ' + t.title]))
+        });
+        fillOptions(task,taskChoice(),r.machineTaskId || '');
+        station.addEventListener('change', () => fillOptions(task,taskChoice(),task.value));
         const recordDate = field(f,'date','记录日期',r.date || date,{type:'date',required:true});
         const status = field(f,'status','实际状态',r.status || '',{choices:{'':'请选择状态'},required:true});
         field(f,'title','事项或问题',r.title,{wide:true,required:true,placeholder:'简述现场发生的工作或问题'});
