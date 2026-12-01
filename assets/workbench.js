@@ -643,7 +643,12 @@ document.addEventListener("change", async (e) => {
     if (el.dataset.task) {
       const done = el.checked;
       await save(
-        (d) => (d.tasks.find((t) => t.id === el.dataset.task).done = done),
+        (d) => {
+          const task = d.tasks.find((row) => row.id === el.dataset.task);
+          task.done = done;
+          if (done) task.completedDate = today();
+          else delete task.completedDate;
+        },
       );
       render();
     }

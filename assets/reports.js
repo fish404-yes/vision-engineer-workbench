@@ -34,7 +34,7 @@
 
   function getRisk(project, stations, records, date) {
     const explicit = project.risk;
-    const active = records.filter(record => !closed(record) || completionDate(record) > date);
+    const active = records.filter(record => record.status !== "planned" && (!closed(record) || completionDate(record) > date));
     const blocked = active.find(record => record.risk === "blocked");
     if (blocked) return { status: "red", reason: describe(blocked, stations, false) };
     if (explicit === "red") return { status: "red", reason: text(project.riskNote) || "已确认阻塞，原因待补充" };

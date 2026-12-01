@@ -12,7 +12,9 @@
     node.onclick = action;
     return node;
   };
-  const localDate = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date());
+  const calendar = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
+  const localDate = () => calendar.format(new Date());
+  const dateOfStamp = value => Number.isFinite(Date.parse(value)) ? calendar.format(new Date(value)) : "";
   const reportNames = { pm: "项目经理版日报", lead: "部门领导版简报" };
   const stateNames = { planned: "计划", doing: "进行中", open: "待处理", verify: "待验证", done: "已完成", resolved: "已解决" };
   const types = { station: "工位工作", check: "调试检查", issue: "故障工单", parameter: "参数变更", test: "测试验收" };
@@ -25,12 +27,25 @@
   function inputRecords() {
     const links = new Set(db.stations.filter(row => row.projectId === projectId).map(row => row.id));
     const statusMap = { "待排查": "open", "处理中": "doing", "待验证": "verify", "已解决": "resolved", "暂缓": "open" };
-    const tickets = db.tickets.filter(row => links.has(row.stationId)).map(row => ({
+    const projectTickets = db.tickets.filter(row => links.has(row.stationId));
+    const tickets = projectTickets.map(row => ({
       id: row.id, projectId, stationId: row.stationId, type: "issue", date: row.time?.slice(0, 10),
       status: statusMap[row.status], title: row.title, detail: row.impact, action: row.process || row.solution,
-      result: row.verification, completedDate: row.resolvedDate || (row.status === "已解决" ? row.updated?.slice(0, 10) : undefined),
+      result: row.verification, completedDate: row.resolvedDate || (row.status === "已解决" ? dateOfStamp(row.updated) : undefined),
     }));
-    return [...db.records, ...tickets];
+    const checks = projectTickets.flatMap(row => (row.path || []).flatMap(step => {
+      const result = row.results?.[step.id];
+      const checkedOn = dateOfStamp(result?.at);
+      if (!checkedOn || !["正常", "异常", "待复核"].includes(result.outcome)) return [];
+      return [{ projectId, stationId: row.stationId, type: "check", date: checkedOn,
+        status: result.outcome === "待复核" ? "verify" : "done", title: step.title,
+        detail: [result.outcome, result.note].filter(Boolean).join(" · ") }];
+    }));
+    const tasks = db.tasks.filter(row => links.has(row.stationId) && (!row.done || row.completedDate))
+      .map(row => ({ projectId, stationId: row.stationId, type: "station",
+        status: row.done ? "done" : "planned", date: row.date,
+        completedDate: row.completedDate, title: row.title }));
+    return [...db.records, ...tickets, ...checks, ...tasks];
   }
   const aggregate = (scope = stationId) => Reports.build(project(), stations(), inputRecords(), date, scope);
   function toast(text) {
@@ -196,6 +211,7 @@
       if (!report.savedAt || dialogDirty || editing) footer.append(button("确认并保存", async event => {
         const control = event.currentTarget;
         control.disabled = true;
+        body.inert = true;
         const previous = db.versions.filter(row => row.projectId === report.projectId && row.date === report.date &&
           row.kind === report.kind && row.stationId === report.stationId);
         const version = { ...structuredClone(report), id: crypto.randomUUID(), savedAt: new Date().toISOString(),
@@ -209,7 +225,7 @@
         } catch (error) {
           head.firstChild.textContent = "未同步 · " + error.message;
           control.disabled = false;
-        }
+        } finally { body.inert = false; }
       }, "button primary"));
     }
     dialog.replaceChildren(head, body, footer);
