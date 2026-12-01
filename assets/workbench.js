@@ -228,7 +228,7 @@ function render() {
   else if (part === "handoff") content = machineUI.handoffView(route.split("/")[1]);
   else content = machineUI.overview();
   $("#app").innerHTML =
-    `<aside><div class="brand"><span class="logo">${icon("scan")}</span><div><strong>视觉工作台</strong><small>VISION WORKBENCH</small></div></div>${navItems.map(([k, n, i], j) => (j === 0 ? '<div class="group">工作空间</div>' : k === "diagnose" ? '<div class="group">现场调试</div>' : "") + btn("nav", icon(i) + n, "nav " + (k === active ? "active" : ""), k)).join("")}<a class="nav" href="report-center.html">现场记录与旧日报</a><div class="sidefoot">${icon("pc")}<div>云端工作台<small>Vision Workbench · V1.4</small></div></div></aside><div class="main"><header>${["home","machine","export","closing","week","search","backup","handoff"].includes(part) ? "" : selectBox("项目", db.projects, projectId, "project") + selectBox("工位", stations(), stationId, "station")}<span class="indicator"><i class="dot"></i>云端工作区</span>${btn("reload", "刷新", "plain smallbtn")}${btn("logout", "退出", "plain smallbtn")}</header><main>${content}</main></div>`;
+    `<aside><div class="brand"><span class="logo">${icon("scan")}</span><div><strong>视觉工作台</strong><small>VISION WORKBENCH</small></div></div>${navItems.map(([k, n, i], j) => (j === 0 ? '<div class="group">工作空间</div>' : k === "diagnose" ? '<div class="group">现场调试</div>' : "") + btn("nav", icon(i) + n, "nav " + (k === active ? "active" : ""), k)).join("")}<a class="nav" href="report-center.html">现场记录与旧日报</a><div class="sidefoot">${icon("pc")}<div>云端工作台<small>Vision Workbench · V1.5</small></div></div></aside><div class="main"><header>${["home","machine","export","closing","week","search","backup","handoff"].includes(part) ? "" : selectBox("项目", db.projects, projectId, "project") + selectBox("工位", stations(), stationId, "station")}<span class="indicator"><i class="dot"></i>云端工作区</span>${btn("reload", "刷新", "plain smallbtn")}${btn("logout", "退出", "plain smallbtn")}</header><main>${content}</main></div>`;
   draw();
 }
 function ticketRows(rows) {
@@ -537,7 +537,7 @@ async function run(action, key) {
       attach = "";
       return go(key);
     case "logout": {
-      const message = machineUI.hasDrafts() ? "退出将清除此标签页的未同步进度草稿。确定退出？" : "还有未同步的输入，确定退出？";
+      const message = machineUI.hasDrafts() ? "退出登录将清除此账号在此设备的未同步进度草稿。确定退出？" : "还有未同步的输入，确定退出？";
       if ((dirty || machineUI.hasDrafts()) && !confirm(message)) return;
       await Cloud.logout();
       return;

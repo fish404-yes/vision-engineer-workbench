@@ -148,11 +148,12 @@
   function closingItems(group, date) {
     if (group.noWork) return [];
     const items = [];
+    const missingDay = date === today() ? "今日未填写" : "所选日期未填写";
     for (const entry of group.tasks) {
       const { task, record, latestRecord, status } = entry;
       if (task.archivedAt && dateFrom(task.archivedAt) <= date) continue;
       const missing = [];
-      if (!record && status !== "done") missing.push("今日未填写");
+      if (!record && status !== "done") missing.push(missingDay);
       if (status === "blocked" && !latestRecord?.problem) {
         missing.push("阻塞缺少说明");
       }

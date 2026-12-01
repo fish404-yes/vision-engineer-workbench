@@ -20,23 +20,27 @@
   const summaryWidths = [[15,21],[11,12],[18,24],[11,12],[10,10],[10,10],[10,10],[10,10],[28,38],[28,38]];
 
   function rowsFor(groups, date) {
-    const detail = [], summary = [];
+    const detail = [], summary = [], detailKeys = [];
     const day = date;
     for (const group of groups) {
       const { project, machine, tasks, counts, noWork } = group;
       const identification = [project?.name || "", machine.code, machine.name];
       const placeholder = noWork ? "今日无安排" : "未填写";
-      if (tasks.length === 0) detail.push([day, ...identification, "", "", placeholder, "", "", ""]);
+      if (tasks.length === 0) {
+        detail.push([day, ...identification, "", "", placeholder, "", "", ""]);
+        detailKeys.push("machine:"+machine.id);
+      }
       for (const { task, record, station, status } of tasks) {
         const problem = [record?.problem, status === "blocked" ? global.MachineData.coordinationText(record) : ""]
           .filter(Boolean).join("；");
         detail.push([day, ...identification, station, task.title, record ? record.work : placeholder,
           global.MachineData.statuses[status], problem, record?.plan || ""]);
+        detailKeys.push("task:"+task.id);
       }
       const { progress, concerns } = global.MachineData.summaryFor(group);
       summary.push([...identification, tasks.length, counts.done, counts.doing, counts.verify, counts.blocked, progress, concerns]);
     }
-    return { detail, summary };
+    return { detail, summary, detailKeys };
   }
 
   function formatConcerns(value) {
@@ -190,5 +194,5 @@
     setTimeout(() => URL.revokeObjectURL(url), 45000);
   }
 
-  global.MachineExcel = { build, download, rowsFor, downloadRows };
+  global.MachineExcel = { build, download, rowsFor, downloadRows, detailHeaders };
 })(globalThis);

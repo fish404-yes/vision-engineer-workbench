@@ -110,6 +110,26 @@
     return matches.sort((a,b)=>b.date.localeCompare(a.date) || a.title.localeCompare(b.title,"zh-CN"));
   }
 
+  const shanghaiMinute = new Intl.DateTimeFormat("sv-SE",{
+    timeZone:"Asia/Shanghai",dateStyle:"short",timeStyle:"short",
+  });
+
+  function followUps(groups, now=new Date()) {
+    const minute = shanghaiMinute.format(now).replace(" ","T");
+    const day = minute.slice(0,10);
+    const rows = [];
+    for (const {machine,project,tasks} of groups) {
+      for (const {task,status,latestRecord:record} of tasks) {
+        const due = record?.followUp;
+        if (status!=="blocked" || task.archivedAt || record?.status!=="blocked" ||
+            !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/.test(due || "") ||
+            !global.MachineData.validDate(due.slice(0,10)) || due.slice(0,10)>day) continue;
+        rows.push({machine,project,task,record,due,overdue:due<minute});
+      }
+    }
+    return rows.sort((a,b)=>a.due.localeCompare(b.due));
+  }
+
   function publicGroups(db, groups) {
     const projectCode=new Map(db.projects.map((p,i)=>[p.id,"项目 "+String(i+1).padStart(2,"0")]));
     const machineCode=new Map(db.machines.map((m,i)=>[m.id,"M"+String(i+1).padStart(2,"0")]));
@@ -128,5 +148,5 @@
     });
   }
 
-  global.MachineOperations={nodeStates,urgency,nodeRisk,saveNode,alerts,handoff,references,search,publicGroups};
+  global.MachineOperations={nodeStates,urgency,nodeRisk,saveNode,alerts,handoff,references,search,followUps,publicGroups};
 })(globalThis);

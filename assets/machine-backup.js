@@ -136,6 +136,11 @@
         !Number.isSafeInteger(row.number) || row.number<1 || !stampOK(row.savedAt) ||
         typeof row.text!=="string" || !scalarRows(row.rows?.summary) || !scalarRows(row.rows?.detail) ||
         row.rows.detail.some(line=>line[0]!==row.scope.date)) bad("machineEditions");
+      const keys = row.rows.detailKeys;
+      if (keys!==undefined && (!Array.isArray(keys) || keys.length!==row.rows.detail.length ||
+          new Set(keys).size!==keys.length || keys.some(key=>typeof key!=="string" || !/^(task|machine):[A-Za-z0-9_-]{1,100}$/.test(key)))) {
+        bad("machineEditions");
+      }
       const versionKey=global.MachineWorkflow.scopeKey(row.scope)+"|"+row.number;
       if (scopeKeys.has(versionKey)) bad("machineEditions");
       scopeKeys.add(versionKey);

@@ -31,6 +31,28 @@
       }).join("")+(alerts.length>5 ? '<div class="ops-foot">'+button("toggle-alerts",showAllAlerts ? "收起预警" : "查看全部预警")+'</div>' : '')+'</section>';
     }
 
+    function followUpPanel(groups) {
+      const entries = operations.followUps(groups);
+      if (!entries.length) return "";
+      const renderRows = rows => rows.map(({task,machine,project,record,due,overdue})=>{
+        const coordination = [
+          record.waitingFor && "等待 " + record.waitingFor,
+          record.needs && "需协调 " + record.needs,
+          record.plan && "下一步 " + record.plan,
+        ].filter(Boolean).join(" · ");
+        return '<article class="ops-row ops-followup"><div><strong>' + esc(task.title) + '</strong><small>' +
+          esc([project?.name,machine.code,machine.name,due.replace("T"," ")].filter(Boolean).join(" · ")) +
+          '</small>' + (record.problem ? '<p>' + esc(record.problem) + '</p>' : "") +
+          (coordination ? '<p>' + esc(coordination) + '</p>' : "") + '</div><div class="m-actions">' +
+          '<span class="ops-urgency ' + (overdue ? "overdue" : "soon") + '">' +
+          (overdue ? "跟进已超时" : "今天跟进") + '</span>' + button("progress-followup","记录跟进",task.id) + '</div></article>';
+      }).join("");
+      return '<section class="card m-card" aria-label="阻塞跟进"><div class="panelhead"><h2>阻塞跟进</h2><span>' +
+        entries.length + ' 项</span></div>' + renderRows(entries.slice(0,5)) +
+        (entries.length>5 ? '<details class="ops-followup-more"><summary>查看其余 ' + (entries.length-5) +
+          ' 项</summary>' + renderRows(entries.slice(5)) + '</details>' : "") + '</section>';
+    }
+
     function milestonePanel(machine) {
       const nodes=(machine.milestones || []).slice().sort((a,b)=>a.dueDate.localeCompare(b.dueDate));
       return '<section class="card m-card"><div class="panelhead"><h2>关键节点</h2>'+
@@ -205,7 +227,7 @@
       if (event.target.id==="ops-backup-file") void inspectFile(event.target.files[0]);
     });
     return {
-      alertPanel,milestonePanel,handoffView,searchView,backupView,
+      alertPanel,followUpPanel,milestonePanel,handoffView,searchView,backupView,
       actions:{
         "toggle-alerts":()=>{showAllAlerts=!showAllAlerts;render();},
         "node-new":id=>editNode(id),

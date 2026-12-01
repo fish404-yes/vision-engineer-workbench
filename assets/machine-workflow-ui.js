@@ -91,9 +91,45 @@
         () => save(next=>workflow.saveEdition(next,scope,rows,draft)),null,{submitLabel:"确认保存定稿"});
     }
 
-    function editions(filters) {
+    function editionsFor(filters) {
       const key = workflow.scopeKey({date:filters.date,projectId:filters.project,machineId:filters.machine,audience:filters.audience});
-      const entries = db().machineEditions.filter(row=>workflow.scopeKey(row.scope)===key).sort((a,b)=>b.number-a.number);
+      return db().machineEditions.filter(row=>workflow.scopeKey(row.scope)===key).sort((a,b)=>b.number-a.number);
+    }
+
+    function comparison(filters,groups,draft) {
+      const previous = editionsFor(filters)[0];
+      if (!previous) return "";
+      const changes = workflow.detailChanges(previous.rows,excel.rowsFor(groups,filters.date));
+      const textChanged = previous.text!==draft;
+      const label = {added:"新增明细",removed:"移出明细",modified:"修改"};
+      const value = content => esc(content || "空白");
+      const line = row => row.slice(1,4).concat(row[5]).filter(Boolean).join(" · ");
+      const title = '<div class="panelhead"><h2>与第 ' + previous.number + ' 版定稿比较</h2></div>';
+      if (!changes.length && !textChanged) return '<section class="card wf-compare" aria-label="定稿差异">' +
+        title + '<p class="ops-foot">当前内容与这版定稿一致。</p></section>';
+      const counts = Object.keys(label).map(kind=>[kind,changes.filter(change=>change.kind===kind).length])
+        .filter(([,count])=>count).map(([kind,count])=>({"added":"新增","removed":"移出","modified":"修改"})[kind]+" "+count+" 项");
+      return '<section class="card wf-compare" aria-label="定稿差异">' + title +
+        (changes.length ? '<details class="wf-differences"><summary>' + esc(counts.join(" · ")) + '</summary>' +
+          changes.map(({kind,row,fields})=>{
+            const isNewLog = fields?.some(field=>field.index===6 && field.from==="未填写" && field.to && field.to!=="今日无安排");
+            const state = fields?.find(field=>field.index===7);
+            const contentFields = fields?.filter(field=>field.index!==7);
+            return '<article class="wf-diff-row"><strong>' + esc(isNewLog ? "补录进展" : label[kind]) + ' · ' +
+              esc(line(row)) + '</strong>' +
+              (state ? '<span class="wf-diff-status">' + value(state.from) + ' → ' + value(state.to) + '</span>' : "") +
+              (contentFields?.length ? '<dl>' + contentFields.map(({index,from,to})=>
+                '<div><dt>' + esc(excel.detailHeaders[index]) + '</dt><dd><small>上次</small><span>' + value(from) +
+                '</span></dd><dd><small>当前</small><span>' + value(to) + '</span></dd></div>').join("") + '</dl>' : "") +
+              (!fields ? '<p>' + esc([row[7],row[6]].filter(Boolean).join(" · ")) + '</p>' : "") + '</article>';
+          }).join("") + '</details>' : "") +
+        (textChanged ? '<details class="wf-differences"><summary>微信日报文字有变化</summary>' +
+          '<div class="wf-diff-text"><div><strong>上次定稿</strong><p>' + esc(previous.text) + '</p></div>' +
+          '<div><strong>当前预览</strong><p>' + esc(draft) + '</p></div></div></details>' : "") + '</section>';
+    }
+
+    function editions(filters) {
+      const entries = editionsFor(filters);
       return '<section class="card m-card"><div class="panelhead"><h2>此日期与范围的定稿</h2></div>' +
         (entries.length ? entries.map(row=>'<article class="wf-edition"><div><strong>第 '+row.number+' 版</strong>' +
           '<small>'+esc(host.stamp(row.savedAt))+'</small></div>'+button("open-edition","查看定稿",row.id)+'</article>').join("") :
@@ -136,7 +172,7 @@
     });
 
     return {
-      todayPlans, taskPlan, editions, finalize, weekView,
+      todayPlans, taskPlan, editions, comparison, finalize, weekView,
       actions: {
         "apply-template":applyTemplate,
         "save-template":saveTemplate,

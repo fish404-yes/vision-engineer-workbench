@@ -81,6 +81,39 @@
 
   const scopeKey = ({date,projectId,machineId,audience}) => JSON.stringify([date,projectId,machineId,audience || "internal"]);
 
+  function detailChanges(before, after) {
+    const hasKeys = rows => rows.detailKeys?.length===rows.detail.length;
+    const stable = hasKeys(before) && hasKeys(after);
+    const collect = rows => {
+      const groups = new Map();
+      for (const [index,row] of rows.detail.entries()) {
+        const key = stable ? rows.detailKeys[index] : JSON.stringify(row.slice(1,6));
+        if (!groups.has(key)) groups.set(key,[]);
+        groups.get(key).push(row);
+      }
+      return groups;
+    };
+    const old = collect(before), current = collect(after);
+    const changes = [];
+    for (const key of new Set([...current.keys(),...old.keys()])) {
+      const remaining = [...(old.get(key) || [])];
+      const added = (current.get(key) || []).filter(row=>{
+        const equalAt = remaining.findIndex(prior=>prior.every((value,index)=>value===row[index]));
+        if (equalAt<0) return true;
+        remaining.splice(equalAt,1);
+        return false;
+      });
+      if (added.length===1 && remaining.length===1) {
+        const from = remaining[0], to = added[0];
+        const fields = to.flatMap((value,index)=>value===from[index] ? [] : [{index,from:from[index],to:value}]);
+        changes.push({kind:"modified",row:to,fields});
+      } else {
+        changes.push(...added.map(row=>({kind:"added",row})),...remaining.map(row=>({kind:"removed",row})));
+      }
+    }
+    return changes;
+  }
+
   function saveEdition(db, scope, rows, reportText) {
     if (!rows.summary.length) throw Error("所选范围暂无机台。");
     const key = scopeKey(scope);
@@ -138,5 +171,5 @@
       wrap("下一步重点",next,"暂无已填写计划。")].join("\n\n");
   }
 
-  global.MachineWorkflow = { templates, saveTemplate, applyTemplate, carryover, reviewPlan, scopeKey, saveEdition, week };
+  global.MachineWorkflow = { templates, saveTemplate, applyTemplate, carryover, reviewPlan, scopeKey, detailChanges, saveEdition, week };
 })(globalThis);

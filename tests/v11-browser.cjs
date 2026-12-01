@@ -11,11 +11,12 @@ let base = process.env.V11_BASE;
 const shanghai = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
 const day = shanghai.format(new Date());
 const previousDay = shanghai.format(new Date(Date.now() - 86400000));
+const olderDay = shanghai.format(new Date(Date.now() - 172800000));
 const snapshot = { revision:0, data:{ projects:[], stations:[], tickets:[], tasks:[], records:[], versions:[] } };
 const errors = [];
 let dropNextAcknowledgment = false;
 const fakeSdk = `window.supabase={createClient:()=>({
-  auth:{getSession:async()=>({data:{session:{user:{id:"acceptance"}}}}),onAuthStateChange:()=>{}},
+  auth:{getSession:async()=>({data:{session:{user:{id:window.qaUser || "acceptance"}}}}),onAuthStateChange:()=>{}},
   rpc:(method,args)=>({abortSignal:()=>window.qaRpc({method,args})})
 })};`;
 
@@ -69,7 +70,7 @@ async function progress(page, taskName, values) {
 
 async function fieldWorkflow(browser) {
   const desktop = await pageFor(browser,{width:1440,height:900});
-  const phone = await pageFor(browser,{width:390,height:844});
+  let phone = await pageFor(browser,{width:390,height:844});
   const findMachine = code => snapshot.data.machines.find(machine => machine.code === code);
   const machine = (page, code) => page.locator(".m-item").filter({ hasText: code });
   const openQuick = (page, code) => machine(page,code).getByRole("button",{name:"记进度",exact:true}).click();
@@ -105,10 +106,22 @@ async function fieldWorkflow(browser) {
   await editor(phone).getByText(/网络已中断/).waitFor();
   assert.equal(count("A03"),0);
   await click(phone,"取消");
-  await phone.getByText(/本标签页有 1 条未同步草稿/).waitFor();
+  await phone.getByText(/此设备有 1 条未同步草稿/).waitFor();
   assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
   await phone.context().setOffline(false);
-  await phone.reload();
+  const phoneContext = phone.context();
+  const anotherAccount = await phoneContext.newPage();
+  await anotherAccount.addInitScript(() => { window.qaUser = "different-account"; });
+  await anotherAccount.goto(base);
+  await anotherAccount.getByRole("heading",{name:"今日机台概览"}).waitFor();
+  assert.equal(await anotherAccount.getByText(/未同步草稿/).count(),0);
+  await anotherAccount.close();
+  await phone.close();
+  phone = await phoneContext.newPage();
+  phone.setDefaultTimeout(7000);
+  phone.on("pageerror",error=>errors.push(error.message));
+  await phone.goto(base);
+  await phone.getByText(/此设备有 1 条未同步草稿/).waitFor();
   await openQuick(phone,"A03");
   assert.equal(await input(phone,"quickTask").inputValue(),firstTaskId);
   assert.equal(await input(phone,"work").inputValue(),"手机断网草稿");
@@ -183,7 +196,105 @@ async function fieldWorkflow(browser) {
   const book = new ExcelJS.Workbook();
   await book.xlsx.readFile(await (await xlsx).path());
   assert.ok(book.getWorksheet("机台汇总").getColumn(10).values.some(s=>typeof s==="string" && s.includes("开放 PLC 联调窗口")));
-  console.log("PASS: 首页快填、收工检查、无安排、断网草稿刷新恢复、两种冲突选择、独立记录重试、确认包丢失回读去重、阻塞协同进日报和 Excel");
+  console.log("PASS: 首页快填、收工检查、无安排、断网草稿关页恢复及账号隔离、两种冲突选择、独立记录重试、确认包丢失回读去重、阻塞协同进日报和 Excel");
+}
+
+async function fieldClosing(browser) {
+  const phone = await pageFor(browser,{width:390,height:844});
+  const modal = phone.locator("#machine-editor");
+  await click(phone,"项目与工位");
+  await click(phone,"＋ 新建项目");
+  await edit(phone,{name:"收工流程测试项目"});
+  const project = snapshot.data.projects.find(row=>row.name==="收工流程测试项目");
+  await click(phone,"机台总览");
+  await addMachine(phone,5,"手机收工测试机台");
+  const machine = snapshot.data.machines.find(row=>row.code==="A05");
+  assert.equal(machine.projectId,project.id);
+  const firstTask = snapshot.data.machineTasks.find(row=>row.machineId===machine.id && row.title==="触发通讯");
+
+  await progress(phone,"触发通讯",{date:previousDay,status:"blocked",work:"只属于昨天的调试记录",
+    problem:"等待电气联调",waitingFor:"电气班组",needs:"开放联调窗口",followUp:olderDay+"T09:00"});
+  await phone.locator(".m-task").filter({has:phone.getByText("触发通讯",{exact:true})})
+    .getByRole("button",{name:"编辑任务"}).click();
+  await edit(phone,{status:"blocked"});
+  await click(phone,"机台总览");
+  const followUp = phone.getByRole("region",{name:"阻塞跟进"}).locator(".ops-followup").filter({hasText:"A05"});
+  await followUp.getByText("跟进已超时",{exact:true}).waitFor();
+  await followUp.getByText(/等待 电气班组.*需协调 开放联调窗口/).waitFor();
+  await followUp.getByRole("button",{name:"记录跟进"}).click();
+  assert.equal(await modal.locator("[name=work]").inputValue(),"");
+  assert.equal(await modal.locator("[name=waitingFor]").inputValue(),"电气班组");
+  await click(phone,"取消");
+
+  await click(phone,"收工检查");
+  await phone.locator("#machine-closing-filter [name=project]").selectOption(project.id);
+  await phone.locator("#machine-closing-filter [name=machine]").selectOption(machine.id);
+  assert.equal(await phone.locator(".m-closing-row").count(),1);
+  await click(phone,"开始连续补填");
+  await modal.getByRole("heading",{name:/A05.*触发通讯/}).waitFor();
+  assert.equal(await modal.locator("[name=date]").inputValue(),day);
+  await modal.locator("[name=work]").fill("完成首项实际联调");
+  await modal.locator("[name=status]").selectOption("verify");
+  await modal.locator("[name=plan]").fill("明天独立复测");
+  await phone.context().setOffline(true);
+  await click(phone,"保存并补下一项");
+  await modal.getByText(/网络已中断/).waitFor();
+  await modal.getByRole("heading",{name:/A05.*触发通讯/}).waitFor();
+  assert.equal(snapshot.data.machineProgress.some(row=>row.taskId===firstTask.id && row.date===day),false);
+  await phone.context().setOffline(false);
+  await click(phone,"保存并补下一项");
+  await modal.getByRole("heading",{name:/A05.*视觉定位/}).waitFor();
+  assert.equal(await modal.locator("[name=work]").inputValue(),"");
+  await edit(phone,{work:"完成第二项实际定位",status:"doing"},"保存并前往导出");
+  await phone.getByRole("heading",{name:"工程进度导出"}).waitFor();
+  const exportForm = phone.locator("#machine-export-filter");
+  assert.equal(await exportForm.locator("[name=date]").inputValue(),day);
+  assert.equal(await exportForm.locator("[name=project]").inputValue(),project.id);
+  assert.equal(await exportForm.locator("[name=machine]").inputValue(),machine.id);
+  const requested = phone.waitForEvent("download");
+  await click(phone,"下载 Excel");
+  await click(phone,"确认下载");
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.readFile(await (await requested).path());
+  assert.equal(book.worksheets[0].rowCount,8);
+  assert.equal(book.worksheets[0].getCell("G7").value,"完成首项实际联调");
+  assert.equal(book.worksheets[0].getCell("J7").value,"明天独立复测");
+  assert.equal(book.worksheets[0].getCell("G8").value,"完成第二项实际定位");
+
+  await click(phone,"保存定稿");
+  await edit(phone,{},"确认保存定稿");
+  const comparison = phone.getByRole("region",{name:"定稿差异"});
+  await comparison.getByText("当前内容与这版定稿一致。",{exact:true}).waitFor();
+  await click(phone,"机台总览");
+  assert.equal(await followUp.count(),0);
+  await phone.locator(".m-item").filter({hasText:"A05"}).getByRole("button",{name:"查看机台"}).click();
+  await progress(phone,"触发通讯",{work:"补录首项验收结论",status:"done"});
+  await phone.locator(".m-task").filter({has:phone.getByText("触发通讯",{exact:true})})
+    .getByRole("button",{name:"编辑任务"}).click();
+  await edit(phone,{title:"触发通讯复测"});
+  await click(phone,"新增调试任务");
+  await edit(phone,{title:"新增巡检任务"});
+  await click(phone,"工程进度导出");
+  await comparison.getByText(/新增 1 项 · 修改 1 项/).click();
+  await comparison.getByText("待验证 → 已完成",{exact:true}).waitFor();
+  await comparison.getByText("补录首项验收结论",{exact:true}).waitFor();
+  await comparison.getByText(/新增明细.*新增巡检任务/).waitFor();
+  const first = snapshot.data.machineEditions.find(row=>row.scope.machineId===machine.id);
+  assert.equal(first.rows.detail[0][5],"触发通讯");
+  assert.equal(first.rows.detail[0][7],"待验证");
+  assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+
+  await exportForm.locator("[name=audience]").selectOption("external");
+  assert.equal(await comparison.count(),0);
+  await click(phone,"收工检查");
+  const closing = phone.locator("#machine-closing-filter");
+  await closing.locator("[name=date]").fill(previousDay);
+  await click(phone,"前往导出");
+  assert.equal(await exportForm.locator("[name=date]").inputValue(),previousDay);
+  assert.equal(await exportForm.locator("[name=machine]").inputValue(),machine.id);
+  assert.equal(await exportForm.locator("[name=audience]").inputValue(),"external");
+  await phone.context().close();
+  console.log("PASS: 手机连续补填断网停留、保存确认后接续、范围沿用和下载回读、超时跟进、定稿差异与对外隔离");
 }
 
 async function shiftContinuity(browser) {
@@ -613,6 +724,7 @@ async function main() {
     await fieldWorkflow(browser);
     await shiftContinuity(browser);
     await operationsV14(browser);
+    await fieldClosing(browser);
     assert.deepEqual(errors,[]);
     console.log("PASS: 项目、3 机台、6 任务、当日覆盖、补录、历史、真实 Excel、手机布局、双上下文同步、关联工单与排查、归档保留记录");
     console.log(sample);

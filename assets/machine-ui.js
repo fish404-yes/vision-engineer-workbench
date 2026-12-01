@@ -14,6 +14,7 @@
       '" data-m="' + action + '" data-id="' + esc(id) + '">' + esc(label) + '</button>';
     const home = { project:"", query:"", status:"" };
     const filters = { date:data.today(), project:"", machine:"", audience:"internal" };
+    const closing = { date:data.today(), project:"", machine:"" };
     let activeDate = "";
     let detailQuery = "";
 
@@ -44,7 +45,7 @@
       ];
       return heading("今日机台概览", data.today(), b("closing","收工检查") + b("machine-new","新增机台","",true)) +
         draftList() + '<div class="m-kpis">' + totals.map(([name,count]) => '<div><strong>' + count + '</strong><span>' + name + '</span></div>').join("") + '</div>' +
-        ops.alertPanel(rows,data.today()) + journey.todayPlans(visible,data.today()) + '<section class="card m-card"><div class="panelhead"><h2>机台列表</h2></div><form id="machine-filter" class="m-filters">' +
+        ops.followUpPanel(rows) + ops.alertPanel(rows) + journey.todayPlans(visible,data.today()) + '<section class="card m-card"><div class="panelhead"><h2>机台列表</h2></div><form id="machine-filter" class="m-filters">' +
         '<label>项目<select name="project">' + projectOptions(home.project) + '</select></label>' +
         '<label>机台编号或名称<input name="query" value="' + esc(home.query) + '" placeholder="例如 A01"></label>' +
         '<label>任务状态<select name="status">' + opt("","全部状态",home.status) + choices(data.statuses,home.status) + '</select></label>' +
@@ -57,7 +58,7 @@
         ...draft, task:getDb().machineTasks.find(task=>task.id === draft.taskId && !task.archivedAt),
       })).filter(draft => draft.task);
       if (!drafts.length) return "";
-      return '<section class="card m-drafts"><strong>本标签页有 ' + drafts.length + ' 条未同步草稿</strong>' +
+      return '<section class="card m-drafts"><strong>此设备有 ' + drafts.length + ' 条未同步草稿</strong>' +
         drafts.map(draft => '<div>' + esc(draft.date + " · " + draft.task.title) +
           b("progress-date","继续编辑",draft.taskId + "|" + draft.date) + '</div>').join("") + '</section>';
     }
@@ -135,53 +136,91 @@
         (task?.archivedAt ? '' : b("progress-date","编辑记录",row.taskId + "|" + row.date)) + '</article>';
     }
 
-    function selectedGroups() {
-      const groups = data.scope(getDb(),filters.date,filters.project,filters.machine);
+    function selectedGroups(groups=scopedGroups(filters)) {
       return filters.audience==="external" ? global.MachineOperations.publicGroups(getDb(),groups) : groups;
     }
 
+    const scopedGroups = scope => data.scope(getDb(),scope.date,scope.project,scope.machine);
+    const closingQueue = groups => groups.flatMap(group=>data.closingItems(group,closing.date));
+
+    function scopeFields(scope) {
+      const db = getDb();
+      const machines = db.machines.filter(machine=>!scope.project || machine.projectId===scope.project);
+      return input("date","日期",scope.date,'type=date required max="' + data.today() + '"') +
+        select("project","项目",projectOptions(scope.project)) +
+        select("machine","机台",opt("","全部机台",scope.machine) + machines.map(machine=>
+          opt(machine.id,[machine.code,machine.name,!scope.project && db.projects.find(project=>project.id===machine.projectId)?.name]
+            .filter(Boolean).join(" · "),scope.machine)).join(""));
+    }
+
+    function openClosing(scope) {
+      Object.assign(closing,{date:scope.date,project:scope.project,machine:scope.machine});
+      host.go("closing");
+    }
+
+    function closingExport() {
+      Object.assign(filters,closing);
+      host.go("export");
+    }
+
+    function continueClosing(taskId, forward = []) {
+      const queue = closingQueue(scopedGroups(closing));
+      const next = forward.find(id=>queue.some(({task})=>task.id===id)) ||
+        queue.find(({task})=>task.id!==taskId)?.task.id;
+      if (!next) return closingExport();
+      host.render();
+      openClosingItem(next,queue);
+    }
+
+    function openClosingItem(taskId, queue = closingQueue(scopedGroups(closing))) {
+      const index = queue.findIndex(({task})=>task.id===taskId);
+      if (index < 0) return;
+      const order = [...queue.slice(index+1),...queue.slice(0,index)].map(({task})=>task.id);
+      progress(taskId,closing.date,[],{ closing:true, order });
+    }
+
     function closingView() {
-      const date = data.today();
-      const groups = data.scope(getDb(),date,home.project);
-      let total = 0;
+      const {date} = closing;
+      const groups = scopedGroups(closing);
+      const total = closingQueue(groups).length;
       const rows = groups.map(group => {
         const {machine,project,noWork} = group;
         const checks = data.closingItems(group,date);
-        total += checks.length;
         const logCount = data.summaryFor(group).recordCount;
-        const flag = !logCount
+        const flag = !logCount && date===data.today()
           ? b(noWork ? "unmark-no-work" : "mark-no-work",noWork ? "取消无安排" : "标记今日无安排",machine.id) : "";
         return '<article class="m-closing-row"><div class="m-closing-heading"><div><strong>' +
           esc(machine.code + " · " + machine.name) + '</strong><small>' + esc(project?.name) + '</small></div>' + flag +
-          '</div>' + (noWork ? '<p>今日无安排</p>' : checks.length ? checks.map(item =>
+          '</div>' + (noWork ? '<p>' + (date===data.today() ? "今日无安排" : "当日无安排") + '</p>' : checks.length ? checks.map(item =>
             '<div class="m-check-item"><div>' + esc(item.task.title) + '<small>' + esc(item.missing.join(" · ")) +
-            '</small></div>' + b("progress","补填进度",item.task.id) + '</div>').join("") :
+            '</small></div>' + b("closing-item","补填进度",item.task.id) + '</div>').join("") :
             '<p>' + (group.tasks.length ? "暂无待补项" : "尚未创建调试任务") + '</p>') + '</article>';
       });
-      return heading("收工检查", date + " · " + (getDb().projects.find(p=>p.id===home.project)?.name || "全部项目"),
-          b("home","返回机台总览") + b("export","前往导出","",true)) +
+      return heading("收工检查", date + " · " + (getDb().projects.find(p=>p.id===closing.project)?.name || "全部项目"),
+          b("home","返回机台总览") + b("closing-finish","前往导出","",!total) +
+          (total ? b("closing-start","开始连续补填","",true) : "")) +
+        '<section class="card m-card"><form id="machine-closing-filter" class="m-filters">' + scopeFields(closing) +
+        '<button class="btn" type="submit">应用范围</button></form></section>' +
         draftList() + '<section class="card m-card"><div class="panelhead"><h2>待核对事项</h2><span class="muted">' +
         total + ' 项任务需核对</span></div>' + (rows.join("") || noItems("暂无机台。")) + '</section>';
     }
 
     function exportView() {
-      const db = getDb();
-      const selected = db.machines.filter(m => !filters.project || m.projectId === filters.project);
-      const groups = selectedGroups();
+      const rawGroups = scopedGroups(filters);
+      const groups = selectedGroups(rawGroups);
       const logs = groups.reduce((sum,group) => sum + data.summaryFor(group).recordCount,0);
       const draft = data.summarize(groups, filters.date);
-      return heading("工程进度导出", "预览所选范围的机台汇总与微信日报", b("closing","收工检查") + b("week","一周进展")) +
+      const includedTasks = new Set(rawGroups.flatMap(group=>group.tasks.map(({task})=>task.id)));
+      const pending = sync.list().filter(row=>row.date===filters.date && includedTasks.has(row.taskId)).length;
+      return heading("工程进度导出", "预览所选范围的机台汇总与微信日报", b("closing-from-export","收工检查") + b("week","一周进展")) +
         '<section class="card m-card"><div class="panelhead"><h2>选择日期和机台</h2></div><form id="machine-export-filter" class="m-filters">' +
-        '<label>日期<input type="date" name="date" value="' + esc(filters.date) + '" max="' + data.today() + '" required></label>' +
-        '<label>项目<select name="project">' + projectOptions(filters.project) + '</select></label>' +
-        '<label>机台<select name="machine">' + opt("","全部机台",filters.machine) + selected.map(row =>
-          opt(row.id, row.code + " · " + row.name + (filters.project ? "" : " · " + db.projects.find(p=>p.id===row.projectId)?.name), filters.machine)).join("") +
-        '</select></label>' + select("audience","导出版本",choices({internal:"内部版",external:"对外版"},filters.audience)) +
+        scopeFields(filters) + select("audience","导出版本",choices({internal:"内部版",external:"对外版"},filters.audience)) +
         '<button class="btn" type="submit">应用筛选</button></form>' +
         (filters.audience==="external" ? '<p class="ops-foot wf-muted">预览仅显示已填写的对外代号和对外摘要。请核对内容适合发送。</p>' : "") +
+        (pending ? '<p class="ops-foot m-problem">此范围有 ' + pending + ' 条未同步草稿。导出以云端已确认记录为准。</p>' : "") +
         '<div class="m-filter-foot"><span>' +
         groups.length + ' 台机台 · ' + logs + ' 条云端记录</span><div class="m-actions">' + b("finalize","保存定稿") +
-        b("excel","下载 Excel","",true) + '</div></div></section>' +
+        b("excel","下载 Excel","",true) + '</div></div></section>' + journey.comparison(filters,groups,draft) +
         '<section class="card m-card"><div class="panelhead"><h2>机台汇总预览</h2></div>' +
         (groups.map(summaryRow).join("") || noItems("所选范围暂无机台。")) + '</section>' +
         '<section class="card m-card"><div class="panelhead"><h2>精简日报</h2>' + b("copy","复制日报") + '</div>' +
@@ -222,12 +261,15 @@
       const dialog = document.querySelector("#machine-editor");
       dialog.innerHTML = '<form class="m-editor" aria-label="' + esc(title) + '"><header><h2>' + esc(title) +
         '</h2></header><div class="m-form-grid">' + markup + '</div><div class="m-error" role="alert"></div>' +
-        '<footer><button type="button" class="btn">取消</button><button class="btn primary" type="submit">' + esc(options.submitLabel || "保存") + '</button></footer></form>';
+        '<footer><button type="button" class="btn">取消</button><button class="btn' + (options.continueLabel ? "" : " primary") +
+        '" type="submit">' + esc(options.submitLabel || "保存") + '</button>' +
+        (options.continueLabel ? '<button class="btn primary" type="submit" name="continue">' + esc(options.continueLabel) + '</button>' : "") +
+        '</footer></form>';
       const form = dialog.querySelector("form");
       const [cancel, submit] = form.querySelectorAll("footer button");
       let dirty = false;
       form.oninput = () => { dirty = true; };
-      dialog.onclose = () => { dirty = false; host.setDirty(false); };
+      dialog.onclose = () => { if (!dialog.open) host.setDirty(false); };
       function close() {
         if (submit.disabled) return;
         if (options.keepDraft && options.keepDraft(form)) { dialog.close(); host.render(); }
@@ -243,9 +285,11 @@
         const payload = Object.fromEntries([...new FormData(form)].map(([key,value]) => [key,value.trim()]));
         form.inert = true;
         try {
-          if (await save(payload,form) === false) return;
+          if (await save(payload,form,event.submitter) === false) return;
+          host.setDirty(false);
           dialog.close();
-          host.render();
+          if (event.submitter?.name === "continue") options.afterContinue();
+          else host.render();
         } catch (error) {
           form.querySelector(".m-error").textContent = error.message;
           host.setDirty(true);
@@ -257,6 +301,7 @@
       };
       setup?.(form);
       if (!dialog.open) dialog.showModal();
+      dialog.scrollTop = 0;
     }
 
     function machineForm(machine) {
@@ -348,7 +393,7 @@
       progress(draft?.taskId || recent?.taskId || tasks[0].id, data.today(), tasks);
     }
 
-    function progress(taskId, selectedDate=data.today(), quickTasks=[]) {
+    function progress(taskId, selectedDate=data.today(), quickTasks=[], options={}) {
       const task = getDb().machineTasks.find(row => row.id === taskId);
       if (!task || task.archivedAt) return;
       let date = selectedDate;
@@ -359,12 +404,19 @@
       const fields = form => Object.fromEntries(new FormData(form));
       const coordination = form => { form.querySelector(".m-coordination").hidden = form.elements.status.value !== "blocked"; };
       const hint = (form,msg) => { form.querySelector(".m-draft-state").textContent = msg; };
+      const draftLocation = draft => ({
+        device:"草稿保存在此设备，同一账号登录后可继续",
+        tab:"草稿仅保留在当前标签页，请保持标签页打开",
+        page:"草稿仅保留在当前页面，请保持页面打开",
+      })[draft.location];
       function fillDate(form,newDate) {
         date = newDate;
         const current = data.recordFor(getDb(),taskId,date);
         const draft = sync.read(taskId,date);
         baseline = draft?.baseline ?? data.recordVersion(current);
-        const values = draft?.values || current || {status:data.statusAt(getDb(),task,date)};
+        const previous = options.followUp;
+        const values = draft?.values || current || {status:data.statusAt(getDb(),task,date),
+          problem:previous?.problem, waitingFor:previous?.waitingFor, needs:previous?.needs, followUp:previous?.followUp};
         form.elements.date.value = date;
         for (const key of Object.keys(data.progressFields)) form.elements[key].value = values[key] || "";
         form.querySelector(".ops-share").open = Boolean(values.shareWork || values.shareIssue || values.sharePlan);
@@ -376,20 +428,27 @@
         const focus = form.querySelector(".wf-plan-hint");
         focus.textContent = planned?.state === "accepted" ? "已确认待办 · " + planned.text : "";
         confirmChoice = false;
-        restorable = draft?.restorable !== false;
+        restorable = draft?.location !== "page";
         panel(form).hidden = true;
         form.querySelector(".m-error").textContent = "";
         coordination(form);
-        hint(form,draft ? (restorable ? "已恢复本标签页的未同步草稿。" : "未同步 · 草稿仅保留在当前页面") : "");
+        hint(form,draft ? "未同步 · " + draftLocation(draft) : "");
       }
       function remember(form) {
-        restorable = sync.put(taskId,date,fields(form),baseline);
-        hint(form,restorable ? "未同步 · 草稿保存在此标签页" : "未同步 · 草稿仅保留在当前页面，请保持页面打开");
+        const draft = sync.put(taskId,date,fields(form),baseline);
+        restorable = draft.location !== "page";
+        hint(form,"未同步 · " + draftLocation(draft));
+        return draft;
       }
       const taskChooser = quickTasks.length ? select("quickTask","调试任务",quickTasks.map(row =>
         opt(row.id,row.title,taskId)).join("")) : "";
-      editor("机台进度 · " + task.title, taskChooser +
-        input("date","日期",selectedDate,'type=date required max="' + data.today() + '"') +
+      const machine = getDb().machines.find(row=>row.id===task.machineId);
+      const focusTitle = options.closing || options.followUp ? machine.code + " · " + task.title : task.title;
+      editor("机台进度 · " + focusTitle, taskChooser +
+        input("date","日期",selectedDate,'type=date required max="' + data.today() + '"' +
+          (options.closing || options.followUp ? " readonly" : "")) +
+        (options.followUp && options.followUp.date!==selectedDate ?
+          '<p class="wf-plan-hint wide">沿用 ' + esc(options.followUp.date) + ' 的阻塞协同，请核对后填写本次进展。</p>' : "") +
         select("status","当前任务状态",choices(data.statuses,task.status)) + '<p class="wf-plan-hint wide"></p>' +
         area("work","今日工作","","maxlength=3000 rows=3") +
         area("problem","当前问题（可空）","","maxlength=3000 rows=2") +
@@ -405,9 +464,9 @@
         area("shareIssue","对外问题摘要","","maxlength=1200 rows=2") +
         area("sharePlan","对外下一步","","maxlength=1200 rows=2")+'</details>' +
         '<p class="m-draft-state wide" role="status"></p><section class="m-conflict wide" aria-label="版本差异" hidden></section>',
-        async (values,form) => {
+        async (values,form,submitter) => {
           if (confirmChoice) { panel(form).querySelector("button").focus(); return false; }
-          remember(form);
+          const draft = remember(form);
           const outcome = await sync.save(taskId,values,baseline,(next,id,entry) => {
             if (entry.date === data.today()) verifyCompletion(next,id,entry.status);
             data.saveProgress(next,id,entry);
@@ -415,7 +474,7 @@
           if (Object.hasOwn(outcome,"conflict")) {
             confirmChoice = true;
             showConflict(form,outcome.conflict,values, () => {
-              sync.remove(taskId,date);
+              sync.remove(taskId,date,draft);
               host.confirmLoaded();
               fillDate(form,date);
               host.setDirty(false);
@@ -425,11 +484,11 @@
               remember(form);
               confirmChoice = false;
               panel(form).hidden = true;
-              form.requestSubmit();
+              form.requestSubmit(submitter || undefined);
             });
             return false;
           }
-          sync.remove(taskId,date);
+          sync.remove(taskId,date,draft);
           if (outcome.matched) {
             host.confirmLoaded();
             host.toast("这条记录已在云端");
@@ -439,14 +498,14 @@
           form.elements.date.onchange = () => {
             const newDate = form.elements.date.value;
             if (!data.validDate(newDate) || newDate > data.today() ||
-              (!restorable && !confirm("当前输入无法保存为会话草稿，仍要切换日期？"))) {
+              (!restorable && !confirm("当前输入无法保存为草稿，仍要切换日期？"))) {
               form.elements.date.value = date;
               return;
             }
             fillDate(form,newDate);
           };
           if (quickTasks.length) form.elements.quickTask.onchange = () => {
-            if (!restorable && !confirm("当前输入无法保存为会话草稿，仍要切换任务？")) {
+            if (!restorable && !confirm("当前输入无法保存为草稿，仍要切换任务？")) {
               form.elements.quickTask.value = taskId;
               return;
             }
@@ -461,7 +520,9 @@
               panel(form).hidden = true;
             }
           });
-        }, { keepDraft:()=>restorable });
+        }, { keepDraft:()=>restorable,
+          continueLabel:options.closing ? (options.order.length ? "保存并补下一项" : "保存并前往导出") : "",
+          afterContinue:()=>continueClosing(taskId,options.order) });
     }
 
     async function copyText(value, field) {
@@ -500,7 +561,16 @@
       "progress-date": key => progress(...key.split("|")),
       "history-clear": () => { activeDate=""; host.render(); },
       quick,
-      closing: () => host.go("closing"),
+      closing: () => openClosing({date:data.today(),project:home.project,machine:""}),
+      "closing-from-export": () => openClosing(filters),
+      "closing-finish": closingExport,
+      "closing-start": () => continueClosing(""),
+      "closing-item": id => openClosingItem(id),
+      "progress-followup": id => {
+        const day = data.today();
+        const entry = scopedGroups({date:day}).flatMap(group=>group.tasks).find(({task})=>task.id===id);
+        if (entry?.status==="blocked" && !entry.task.archivedAt) progress(id,day,[],{followUp:entry.latestRecord});
+      },
       export: () => host.go("export"),
       "mark-no-work": async id => { await host.save(next => data.setNoWork(next,id,data.today(),true)); host.render(); },
       "unmark-no-work": async id => { await host.save(next => data.setNoWork(next,id,data.today(),false)); host.render(); },
@@ -516,20 +586,23 @@
     });
     document.addEventListener("submit", event => {
       const id = event.target.id;
-      if (!["machine-filter","machine-task-filter","machine-history-filter","machine-export-filter"].includes(id)) return;
+      if (!["machine-filter","machine-task-filter","machine-history-filter","machine-export-filter","machine-closing-filter"].includes(id)) return;
       event.preventDefault();
       const values = Object.fromEntries(new FormData(event.target));
       if (id === "machine-filter") Object.assign(home,values,{query:values.query.trim()});
       if (id === "machine-task-filter") detailQuery = values.query.trim();
       if (id === "machine-history-filter") activeDate = values.date;
       if (id === "machine-export-filter" && data.validDate(values.date) && values.date <= data.today()) Object.assign(filters,values);
+      if (id === "machine-closing-filter" && data.validDate(values.date) && values.date <= data.today()) Object.assign(closing,values);
       host.render();
     });
     document.addEventListener("change", event => {
-      if (event.target.closest("#machine-export-filter") && ["project","machine","date","audience"].includes(event.target.name)) {
-        if (event.target.name === "project") filters.machine = "";
+      const form = event.target.closest("#machine-export-filter,#machine-closing-filter");
+      if (form && ["project","machine","date","audience"].includes(event.target.name)) {
+        const scope = form.id === "machine-closing-filter" ? closing : filters;
+        if (event.target.name === "project") scope.machine = "";
         if (event.target.name !== "date" || (data.validDate(event.target.value) && event.target.value <= data.today())) {
-          filters[event.target.name] = event.target.value;
+          scope[event.target.name] = event.target.value;
         }
         host.render();
       }
