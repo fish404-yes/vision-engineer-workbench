@@ -185,6 +185,124 @@ async function fieldWorkflow(browser) {
   console.log("PASS: 首页快填、收工检查、无安排、断网草稿刷新恢复、两种冲突选择、独立记录重试、确认包丢失回读去重、阻塞协同进日报和 Excel");
 }
 
+async function shiftContinuity(browser) {
+  const page=await pageFor(browser,{width:1440,height:900},{clipboard:true});
+  const phone=await pageFor(browser,{width:390,height:844});
+  const opening = code => page.locator(".m-item").filter({hasText:code}).getByRole("button",{name:"查看机台"}).click();
+  const taskCard=title=>page.locator(".m-task").filter({has:page.getByText(title,{exact:true})}).first();
+  const rowFor=title=>snapshot.data.machineTasks.find(task=>task.title===title &&
+    task.machineId===snapshot.data.machines.find(machine=>machine.code==="A03").id);
+  const cardAction=(title,name)=>taskCard(title).getByRole("button",{name,exact:true}).click();
+  const modal=page.locator("#machine-editor");
+  const title="上相机 Mark 点定位";
+  const standard="相同样件连续复测，结果满足现场约定";
+  const firstWork="已完成定位复测并保留验收结果";
+  await opening("A03");
+  await click(page,"套用模板");
+  await modal.getByRole("checkbox").nth(1).uncheck();
+  await modal.getByRole("checkbox").nth(2).uncheck();
+  await modal.getByRole("checkbox").nth(3).uncheck();
+  await modal.getByRole("checkbox").nth(4).uncheck();
+  await click(page,"添加所选任务");
+  await modal.waitFor({state:"hidden"});
+  assert.equal(snapshot.data.machineTasks.filter(t=>t.machineId===rowFor(title).machineId).length,3);
+  assert.equal(rowFor(title).status,"todo");
+  await cardAction(title,"编辑任务");
+  await edit(page,{acceptanceCriteria:standard});
+
+  await progress(page,title,{date:previousDay,plan:"复核定位样件",status:"doing"});
+  await progress(page,"视觉定位",{date:previousDay,plan:"确认本日无须执行的试验",status:"todo"});
+  await click(page,"机台总览");
+  const review = page.locator(".wf-current").filter({hasText:title});
+  await review.getByText("复核定位样件",{exact:true}).waitFor();
+  await review.getByRole("button",{name:"列为今日待办"}).click();
+  await edit(page,{plan:"抽取复核样件并验证定位"},"确认待办");
+  assert.equal(rowFor(title).planReviews[day].state,"accepted");
+  await page.locator(".wf-current").filter({hasText:"A03 · 视觉定位"}).getByRole("button",{name:"今日略过"}).click();
+  await page.locator(".wf-current").filter({hasText:"A03 · 视觉定位"}).waitFor({state:"hidden"});
+  assert.equal(rowFor("视觉定位").planReviews[day].state,"skipped");
+  assert.equal(snapshot.data.machineProgress.filter(row=>row.taskId===rowFor(title).id && row.date===day).length,0);
+
+  await opening("A03");
+  await cardAction(title,"记录进度");
+  assert.equal(await modal.locator("[name=work]").inputValue(),"");
+  await modal.getByText(/已确认待办 · 抽取复核样件并验证定位/).waitFor();
+  await modal.locator("[name=status]").selectOption("done");
+  await modal.getByRole("button",{name:"保存",exact:true}).click();
+  await modal.getByText(/请填写验收结果并确认通过/).waitFor();
+  assert.equal(snapshot.data.machineProgress.filter(row=>row.taskId===rowFor(title).id && row.date===day).length,0);
+  await edit(page,{status:"done",acceptanceOutcome:"pass",acceptanceEvidence:"复测结果符合现场约定",work:firstWork});
+  assert.equal(rowFor(title).status,"done");
+  const passed=snapshot.data.machineProgress.find(row=>row.taskId===rowFor(title).id && row.date===day);
+  assert.equal(passed.acceptanceStandard,standard);
+  assert.equal(passed.acceptanceOutcome,"pass");
+  await page.getByText(/当时验收条件 · 相同样件/).waitFor();
+
+  await click(page,"存为模板");
+  await edit(page,{name:"定位案例模板"},"保存任务模板");
+  const savedTemplate=snapshot.data.machineTemplates.find(template=>template.name==="定位案例模板");
+  assert.equal(savedTemplate.items.find(item=>item.title===title).acceptanceCriteria,standard);
+  await click(page,"机台总览");
+  await opening("A04");
+  await click(page,"套用模板");
+  await modal.locator("[name=templateId]").selectOption(savedTemplate.id);
+  for (const checkbox of await modal.getByRole("checkbox").all()) {
+    const label = await checkbox.locator("..").innerText();
+    if (!label.includes(title)) await checkbox.uncheck();
+  }
+  await click(page,"添加所选任务");
+  await modal.waitFor({state:"hidden"});
+  const copied=snapshot.data.machineTasks.find(item=>item.title===title && item.id!==rowFor(title).id);
+  assert.equal(copied.status,"todo");
+  assert.ok(!copied.planReviews);
+  assert.equal(copied.acceptanceCriteria,standard);
+  assert.ok(!snapshot.data.machineProgress.some(row=>row.taskId===copied.id));
+
+  await click(page,"工程进度导出");
+  await click(page,"保存定稿");
+  await click(page,"确认保存定稿");
+  await modal.waitFor({state:"hidden"});
+  const firstEdition=structuredClone(snapshot.data.machineEditions[0]);
+  assert.equal(firstEdition.number,1);
+  assert.match(firstEdition.text,/已完成定位复测并保留验收结果/);
+  await click(page,"机台总览");
+  await opening("A03");
+  await progress(page,title,{work:"发布后的补充进度"});
+  await click(page,"工程进度导出");
+  await click(page,"保存定稿");
+  await click(page,"确认保存定稿");
+  await modal.waitFor({state:"hidden"});
+  assert.equal(snapshot.data.machineEditions[1].number,2);
+  assert.deepEqual(snapshot.data.machineEditions[0],firstEdition);
+  await page.locator(".wf-edition").filter({hasText:"第 1 版"}).getByRole("button",{name:"查看定稿"}).click();
+  assert.match(await modal.getByLabel("定稿文本").inputValue(),/已完成定位复测/);
+  const originalDownload=page.waitForEvent("download");
+  await click(page,"下载定稿 Excel");
+  const xlsx=await originalDownload;
+  assert.equal(xlsx.suggestedFilename(),"工程进度日报_"+day+"_第1版.xlsx");
+  const originalBook=new ExcelJS.Workbook();
+  await originalBook.xlsx.readFile(await xlsx.path());
+  const workCells=originalBook.getWorksheet("机台任务明细").getColumn(7).values;
+  assert.ok(workCells.includes(firstWork) && !workCells.includes("发布后的补充进度"));
+
+  await click(page,"一周进展");
+  const summary=await page.getByLabel("一周摘要文本").inputValue();
+  assert.match(summary,/近七天完成[\s\S]*上相机 Mark 点定位/);
+  assert.match(summary,/仍在阻塞[\s\S]*触发通讯/);
+  assert.doesNotMatch(summary,/确认本日无须执行的试验/);
+  await page.locator("#week-filter [name=until]").fill(previousDay);
+  await click(page,"更新摘要");
+  const lastWeek=await page.getByLabel("一周摘要文本").inputValue();
+  assert.ok(lastWeek.includes('近七天完成\n暂无已完成记录。'));
+  assert.match(lastWeek,/复核定位样件/);
+  await click(phone,"刷新");
+  await click(phone,"工程进度导出");
+  await click(phone,"一周进展");
+  await phone.getByLabel("一周摘要文本").waitFor();
+  assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+  console.log("PASS: 选择模板任务、复制结构、昨日计划确认或略过、验收拦截及回读、两版定稿与旧 Excel、按日期周摘要及手机视口");
+}
+
 async function main() {
   const browser = await chromium.launch({channel:process.env.V11_BROWSER || "chrome"});
   try {
@@ -311,6 +429,7 @@ async function main() {
     assert.equal(phoneBook.worksheets[1].rowCount,5);
     assert.ok(phoneBook.worksheets[1].getColumn(1).values.includes("匿名项目 B"));
     await fieldWorkflow(browser);
+    await shiftContinuity(browser);
     assert.deepEqual(errors,[]);
     console.log("PASS: 项目、3 机台、6 任务、当日覆盖、补录、历史、真实 Excel、手机布局、双上下文同步、关联工单与排查、归档保留记录");
     console.log(sample);

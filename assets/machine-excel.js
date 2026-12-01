@@ -14,7 +14,7 @@
 
   function rowsFor(groups, date) {
     const detail = [], summary = [];
-    const day = new Date(date + "T00:00:00Z");
+    const day = date;
     for (const group of groups) {
       const { project, machine, tasks, counts, noWork } = group;
       const identification = [project?.name || "", machine.code, machine.name];
@@ -72,10 +72,14 @@
   }
 
   function build(Excel, groups, date) {
+    return buildRows(Excel, rowsFor(groups,date));
+  }
+
+  function buildRows(Excel, {detail,summary}) {
     const workbook = new Excel.Workbook();
     workbook.creator = "Vision Engineer Workbench";
-    const { detail, summary } = rowsFor(groups, date);
-    addSheet(workbook, "机台任务明细", detailHeaders, detail,
+    const dated = detail.map(([date,...remaining]) => [new Date(date + "T00:00:00Z"),...remaining]);
+    addSheet(workbook, "机台任务明细", detailHeaders, dated,
       [[14,14],[15,22],[13,16],[18,28],[13,20],[18,30],[25,46],[13,15],[20,39],[20,39]], { date:1, status:8 });
     addSheet(workbook, "机台汇总", summaryHeaders, summary,
       [[15,22],[13,16],[18,28],[12,13],[10,12],[10,12],[10,12],[10,12],[27,52],[26,48]]);
@@ -83,16 +87,20 @@
   }
 
   async function download(groups, date) {
-    const bytes = await build(global.ExcelJS, groups, date).xlsx.writeBuffer();
+    await downloadRows(rowsFor(groups,date),date);
+  }
+
+  async function downloadRows(rows,date, edition) {
+    const bytes = await buildRows(global.ExcelJS, rows).xlsx.writeBuffer();
     const url = URL.createObjectURL(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = "工程进度日报_" + date + ".xlsx";
+    anchor.download = "工程进度日报_" + date + (edition ? "_第" + edition + "版" : "") + ".xlsx";
     document.body.append(anchor);
     anchor.click();
     anchor.remove();
     setTimeout(() => URL.revokeObjectURL(url), 45000);
   }
 
-  global.MachineExcel = { build, download };
+  global.MachineExcel = { build, download, rowsFor, downloadRows };
 })(globalThis);

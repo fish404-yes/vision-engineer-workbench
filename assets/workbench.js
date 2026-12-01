@@ -203,7 +203,7 @@ function selectBox(label, items, value, type) {
 function render() {
   const part = route.split("/")[0];
   const active =
-    part === "ticket" ? "tickets" : part === "steps" ? "diagnose" : ["machine","closing"].includes(part) ? "home" : part;
+    part === "ticket" ? "tickets" : part === "steps" ? "diagnose" : ["machine","closing"].includes(part) ? "home" : part === "week" ? "export" : part;
   let content;
   if (part === "projects") content = projects();
   else if (part === "tickets") content = tickets();
@@ -214,9 +214,10 @@ function render() {
   else if (part === "machine") content = machineUI.detail(route.split("/")[1]);
   else if (part === "export") content = machineUI.exportView();
   else if (part === "closing") content = machineUI.closingView();
+  else if (part === "week") content = machineUI.weekView();
   else content = machineUI.overview();
   $("#app").innerHTML =
-    `<aside><div class="brand"><span class="logo">${icon("scan")}</span><div><strong>视觉工作台</strong><small>VISION WORKBENCH</small></div></div>${navItems.map(([k, n, i], j) => (j === 0 ? '<div class="group">工作空间</div>' : k === "diagnose" ? '<div class="group">现场调试</div>' : "") + btn("nav", icon(i) + n, "nav " + (k === active ? "active" : ""), k)).join("")}<a class="nav" href="report-center.html">现场记录与旧日报</a><div class="sidefoot">${icon("pc")}<div>云端工作台<small>Vision Workbench · V1.2</small></div></div></aside><div class="main"><header>${["home","machine","export","closing"].includes(part) ? "" : selectBox("项目", db.projects, projectId, "project") + selectBox("工位", stations(), stationId, "station")}<span class="indicator"><i class="dot"></i>云端工作区</span>${btn("reload", "刷新", "plain smallbtn")}${btn("logout", "退出", "plain smallbtn")}</header><main>${content}</main></div>`;
+    `<aside><div class="brand"><span class="logo">${icon("scan")}</span><div><strong>视觉工作台</strong><small>VISION WORKBENCH</small></div></div>${navItems.map(([k, n, i], j) => (j === 0 ? '<div class="group">工作空间</div>' : k === "diagnose" ? '<div class="group">现场调试</div>' : "") + btn("nav", icon(i) + n, "nav " + (k === active ? "active" : ""), k)).join("")}<a class="nav" href="report-center.html">现场记录与旧日报</a><div class="sidefoot">${icon("pc")}<div>云端工作台<small>Vision Workbench · V1.3</small></div></div></aside><div class="main"><header>${["home","machine","export","closing","week"].includes(part) ? "" : selectBox("项目", db.projects, projectId, "project") + selectBox("工位", stations(), stationId, "station")}<span class="indicator"><i class="dot"></i>云端工作区</span>${btn("reload", "刷新", "plain smallbtn")}${btn("logout", "退出", "plain smallbtn")}</header><main>${content}</main></div>`;
   draw();
 }
 function ticketRows(rows) {

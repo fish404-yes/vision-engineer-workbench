@@ -5,6 +5,7 @@
     const data = global.MachineData;
     const esc = host.esc;
     const sync = global.ProgressSync.create(host);
+    const acceptance = {"":"请选择",pass:"通过",fail:"未通过",pending:"待补验"};
     const formatState = status => '<span class="m-badge ' + esc(status) + '">' + esc(data.statuses[status] || status) + '</span>';
     const getDb = () => host.db();
     const opt = (key, label, current) => '<option value="' + esc(key) + '"' + (key === current ? ' selected' : '') + '>' + esc(label) + '</option>';
@@ -43,7 +44,7 @@
       ];
       return heading("今日机台概览", data.today(), b("closing","收工检查") + b("machine-new","新增机台","",true)) +
         draftList() + '<div class="m-kpis">' + totals.map(([name,count]) => '<div><strong>' + count + '</strong><span>' + name + '</span></div>').join("") + '</div>' +
-        '<section class="card m-card"><div class="panelhead"><h2>机台列表</h2></div><form id="machine-filter" class="m-filters">' +
+        journey.todayPlans(visible,data.today()) + '<section class="card m-card"><div class="panelhead"><h2>机台列表</h2></div><form id="machine-filter" class="m-filters">' +
         '<label>项目<select name="project">' + projectOptions(home.project) + '</select></label>' +
         '<label>机台编号或名称<input name="query" value="' + esc(home.query) + '" placeholder="例如 A01"></label>' +
         '<label>任务状态<select name="status">' + opt("","全部状态",home.status) + choices(data.statuses,home.status) + '</select></label>' +
@@ -85,7 +86,9 @@
       const history = db.machineProgress.filter(row => row.machineId === machineId && (!activeDate || row.date === activeDate))
         .slice().sort((a,b) => b.date.localeCompare(a.date) || b.updatedAt.localeCompare(a.updatedAt));
       return heading(machine.code + " · " + machine.name, [project?.name,machine.type,machine.stage,data.machineStates[machine.status],machine.owner].filter(Boolean).join(" · "),
-        b("home","返回列表") + b("machine-edit","编辑机台",machine.id) + b("task-new","新增调试任务",machine.id,true)) +
+        b("home","返回列表") + b("machine-edit","编辑机台",machine.id) + b("apply-template","套用模板",machine.id) +
+        (all.some(task=>!task.archivedAt) ? b("save-template","存为模板",machine.id) : "") +
+        b("task-new","新增调试任务",machine.id,true)) +
         (machine.notes ? '<div class="m-note">' + esc(machine.notes) + '</div>' : '') +
         '<section class="card m-card"><div class="panelhead"><h2>调试任务</h2></div>' +
         '<form id="machine-task-filter" class="m-filters"><label>任务名称<input name="query" value="' + esc(detailQuery) +
@@ -112,7 +115,8 @@
       const station = getDb().stations.find(s => s.id === task.stationId)?.name || task.stationLabel;
       return '<article class="m-task"><div><strong>' + esc(task.title) + '</strong>' + formatState(data.statusAt(getDb(),task,data.today())) +
         (station ? '<small>工位 · ' + esc(station) + '</small>' : '') +
-        (row?.work ? '<p>' + esc(row.work) + '</p>' : '') + linked(task) + '</div><div class="m-actions">' +
+        (task.acceptanceCriteria ? '<small class="wf-standard">验收条件 · ' + esc(task.acceptanceCriteria) + '</small>' : '') +
+        (row?.work ? '<p>' + esc(row.work) + '</p>' : '') + journey.taskPlan(task) + linked(task) + '</div><div class="m-actions">' +
         b("progress", row ? "编辑今日进度" : "记录进度", task.id,true) + b("task-edit","编辑任务",task.id) +
         b("task-delete","删除任务",task.id) + '</div></article>';
     }
@@ -124,6 +128,9 @@
         (row.problem ? '<p class="m-problem">当前问题 · ' + esc(row.problem) + '</p>' : '') +
         (data.coordinationText(row) ? '<p class="m-problem">' + esc(data.coordinationText(row)) + '</p>' : '') +
         (row.plan ? '<p>明日计划 · ' + esc(row.plan) + '</p>' : '') +
+        (row.acceptanceOutcome ? '<p>验收 · ' + esc(acceptance[row.acceptanceOutcome]) +
+          (row.acceptanceEvidence ? " · " + esc(row.acceptanceEvidence) : "") + '</p>' : '') +
+        (row.acceptanceOutcome && row.acceptanceStandard ? '<small>当时验收条件 · ' + esc(row.acceptanceStandard) + '</small>' : '') +
         '<small>创建 ' + esc(host.formatStamp(row.createdAt)) + ' · 更新 ' + esc(host.formatStamp(row.updatedAt)) + '</small></div>' +
         (task?.archivedAt ? '' : b("progress-date","编辑记录",row.taskId + "|" + row.date)) + '</article>';
     }
@@ -162,18 +169,19 @@
       const groups = selectedGroups();
       const logs = groups.reduce((sum,group) => sum + data.summaryFor(group).recordCount,0);
       const draft = data.summarize(groups, filters.date);
-      return heading("工程进度导出", "预览所选范围的机台汇总与微信日报", b("closing","收工检查")) +
+      return heading("工程进度导出", "预览所选范围的机台汇总与微信日报", b("closing","收工检查") + b("week","一周进展")) +
         '<section class="card m-card"><div class="panelhead"><h2>选择日期和机台</h2></div><form id="machine-export-filter" class="m-filters">' +
         '<label>日期<input type="date" name="date" value="' + esc(filters.date) + '" max="' + data.today() + '" required></label>' +
         '<label>项目<select name="project">' + projectOptions(filters.project) + '</select></label>' +
         '<label>机台<select name="machine">' + opt("","全部机台",filters.machine) + selected.map(row =>
           opt(row.id, row.code + " · " + row.name + (filters.project ? "" : " · " + db.projects.find(p=>p.id===row.projectId)?.name), filters.machine)).join("") +
         '</select></label><button class="btn" type="submit">应用筛选</button></form><div class="m-filter-foot"><span>' +
-        groups.length + ' 台机台 · ' + logs + ' 条云端记录</span>' + b("excel","下载 Excel","",true) + '</div></section>' +
+        groups.length + ' 台机台 · ' + logs + ' 条云端记录</span><div class="m-actions">' + b("finalize","保存定稿") +
+        b("excel","下载 Excel","",true) + '</div></div></section>' +
         '<section class="card m-card"><div class="panelhead"><h2>机台汇总预览</h2></div>' +
         (groups.map(summaryRow).join("") || noItems("所选范围暂无机台。")) + '</section>' +
         '<section class="card m-card"><div class="panelhead"><h2>精简日报</h2>' + b("copy","复制日报") + '</div>' +
-        '<textarea id="compact-report" class="m-report" aria-label="精简日报文本" readonly>' + esc(draft) + '</textarea></section>';
+        '<textarea id="compact-report" class="m-report" aria-label="精简日报文本" readonly>' + esc(draft) + '</textarea></section>' + journey.editions(filters);
     }
 
     function summaryRow(group) {
@@ -280,13 +288,20 @@
       editor(existing ? "编辑调试任务" : "新增调试任务",
         input("title","任务名称",draft.title,"required maxlength=120") + select("stationId","关联项目工位",stationOptions(machine.projectId,draft.stationId)) +
         input("stationLabel","工位名称（可选）",draft.stationLabel,"maxlength=80") +
-        select("status","任务状态",choices(data.statuses,draft.status)) + input("order","显示顺序",draft.order,"type=number min=1 max=10000 step=1 required"),
+        select("status","任务状态",choices(data.statuses,draft.status)) + input("order","显示顺序",draft.order,"type=number min=1 max=10000 step=1 required") +
+        area("acceptanceCriteria","关键任务验收条件（可选）",draft.acceptanceCriteria,"maxlength=1000 rows=2"),
         values => host.save(next => {
           if (!values.title) throw Error("请填写任务名称。");
-          if (values.status !== draft.status) verifyCompletion(next,draft.id,values.status);
+          if (values.status !== draft.status) {
+            verifyCompletion(next,draft.id,values.status);
+            if (values.status === "done" && values.acceptanceCriteria) {
+              throw Error("请先保存验收条件，再从「记录进度」填写验收结果并确认完成。");
+            }
+          }
           const now = new Date().toISOString();
           const row = {...draft,...values,order:Number(values.order),createdAt:draft.createdAt || now,
             statusHistory:[...(draft.statusHistory || [])]};
+          if (values.acceptanceCriteria !== (draft.acceptanceCriteria || "")) row.acceptanceSetAt = now;
           if (!existing || values.status !== draft.status) {
             row.statusHistory.push({ date:data.today(),status:values.status,updatedAt:now });
           }
@@ -299,7 +314,8 @@
       const panel = form.querySelector(".m-conflict");
       const cloud = data.progressValues(current);
       const draft = data.progressValues(values);
-      const display = (key,value) => esc(key === "status" ? data.statuses[value] || "空白" : value || "空白");
+      const display = (key,value) => esc((key === "status" ? data.statuses[value] :
+        key === "acceptanceOutcome" ? (value ? acceptance[value] : "") : value) || "空白");
       const differences = Object.entries(data.progressFields).filter(([key])=>draft[key] !== cloud[key]);
       panel.innerHTML = '<strong>这条记录已在另一会话修改</strong><p>核对差异后选择要保留的版本。</p>' +
         '<div class="m-conflict-grid"><b>字段</b><b>云端版本</b><b>本地草稿</b>' +
@@ -341,6 +357,13 @@
         const values = draft?.values || current || {status:data.statusAt(getDb(),task,date)};
         form.elements.date.value = date;
         for (const key of Object.keys(data.progressFields)) form.elements[key].value = values[key] || "";
+        const standard = data.acceptanceFor(task,current,date);
+        const acceptanceBox = form.querySelector(".wf-acceptance");
+        acceptanceBox.hidden = !standard && !values.acceptanceOutcome && !values.acceptanceEvidence;
+        acceptanceBox.querySelector(".wf-standard").textContent = standard;
+        const planned = task.planReviews?.[date];
+        const focus = form.querySelector(".wf-plan-hint");
+        focus.textContent = planned?.state === "accepted" ? "已确认待办 · " + planned.text : "";
         confirmChoice = false;
         restorable = draft?.restorable !== false;
         panel(form).hidden = true;
@@ -356,12 +379,16 @@
         opt(row.id,row.title,taskId)).join("")) : "";
       editor("机台进度 · " + task.title, taskChooser +
         input("date","日期",selectedDate,'type=date required max="' + data.today() + '"') +
-        select("status","当前任务状态",choices(data.statuses,task.status)) + area("work","今日工作","","maxlength=3000 rows=3") +
+        select("status","当前任务状态",choices(data.statuses,task.status)) + '<p class="wf-plan-hint wide"></p>' +
+        area("work","今日工作","","maxlength=3000 rows=3") +
         area("problem","当前问题（可空）","","maxlength=3000 rows=2") +
         '<fieldset class="m-coordination wide" hidden><legend>阻塞协同（可选）</legend>' +
         input("waitingFor","在等谁","","maxlength=120") + input("needs","需要什么","","maxlength=240") +
         input("followUp","下次跟进时间","","type=datetime-local") + '</fieldset>' +
         area("plan","明日计划","","maxlength=3000 rows=2") +
+        '<fieldset class="wf-acceptance wide" hidden><legend>任务验收</legend><p class="wf-standard"></p>' +
+        select("acceptanceOutcome","验收结论",choices(acceptance,"")) +
+        area("acceptanceEvidence","验收结果","","maxlength=2000 rows=2") + '</fieldset>' +
         '<p class="m-draft-state wide" role="status"></p><section class="m-conflict wide" aria-label="版本差异" hidden></section>',
         async (values,form) => {
           if (confirmChoice) { panel(form).querySelector("button").focus(); return false; }
@@ -422,7 +449,22 @@
         }, { keepDraft:()=>restorable });
     }
 
+    async function copyText(value, field) {
+      try { await navigator.clipboard.writeText(value); }
+      catch {
+        field.select();
+        if (!document.execCommand("copy")) return host.toast("已选中文本，可手动复制。");
+      }
+      host.toast("已复制");
+    }
+
+    const journey = global.MachineWorkflowUI.create({
+      ...host, stamp:host.formatStamp, button:b, heading, editor, copy:copyText,
+      select, input, area, option:opt,
+    });
     const actions = {
+      ...journey.actions,
+      finalize: () => journey.finalize(filters,selectedGroups()),
       home: () => host.go("home"),
       "machine-view": id => { activeDate = detailQuery = ""; host.go("machine/" + id); },
       "machine-new": () => machineForm(),
@@ -444,12 +486,7 @@
       "mark-no-work": async id => { await host.save(next => data.setNoWork(next,id,data.today(),true)); host.render(); },
       "unmark-no-work": async id => { await host.save(next => data.setNoWork(next,id,data.today(),false)); host.render(); },
       excel: exportConfirm,
-      "copy": async () => {
-        const field = document.querySelector("#compact-report");
-        try { await navigator.clipboard.writeText(field.value); }
-        catch { field.select(); if (!document.execCommand("copy")) return host.toast("已选中日报，可手动复制。"); }
-        host.toast("日报已复制");
-      },
+      copy: () => { const field = document.querySelector("#compact-report"); return copyText(field.value,field); },
     };
 
     document.addEventListener("click", event => {
@@ -479,7 +516,7 @@
       }
     });
     window.addEventListener("ve:signout", sync.clear);
-    return { overview, detail, exportView, closingView, hasDrafts:()=>sync.list().length > 0 };
+    return { overview, detail, exportView, closingView, weekView:journey.weekView, hasDrafts:()=>sync.list().length > 0 };
   }
 
   global.MachineUI = { create };

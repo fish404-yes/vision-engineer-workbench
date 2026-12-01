@@ -6,6 +6,7 @@
   const progressFields = {
     work: "今日工作", problem: "当前问题", plan: "明日计划", status: "任务状态",
     waitingFor: "在等谁", needs: "需要什么", followUp: "下次跟进时间",
+    acceptanceOutcome: "验收结论", acceptanceEvidence: "验收结果",
   };
   const coordinationFields = ["waitingFor", "needs", "followUp"];
   const clock = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
@@ -22,6 +23,8 @@
     db.machines ??= [];
     db.machineTasks ??= [];
     db.machineProgress ??= [];
+    db.machineTemplates ??= [];
+    db.machineEditions ??= [];
     return db;
   }
 
@@ -34,16 +37,19 @@
       (a.order || 0) - (b.order || 0) || compare(a.createdAt, b.createdAt) || compare(a.id,b.id));
   }
 
-  function statusAt(db, task, date) {
+  function statusEvents(db, task) {
     const events = [...(task.statusHistory || [])];
     for (const row of db.machineProgress || []) {
       if (row.taskId === task.id) events.push(row);
     }
-    if (!task.statusHistory?.length && (!task.createdAt || dateFrom(task.createdAt) <= date)) {
+    if (!task.statusHistory?.length) {
       events.push({ date: dateFrom(task.createdAt), updatedAt: task.createdAt, status: task.initialStatus || task.status });
     }
-    return events.filter(row => row.date <= date)
-      .sort((a,b) => compare(b.date, a.date) || compare(b.updatedAt, a.updatedAt))[0]?.status || "todo";
+    return events.sort((a,b) => compare(a.date,b.date) || compare(a.updatedAt,b.updatedAt));
+  }
+
+  function statusAt(db, task, date) {
+    return statusEvents(db,task).findLast(row=>row.date<=date)?.status || "todo";
   }
 
   function progressValues(values) {
@@ -73,15 +79,29 @@
     machine.noWorkDates = marked ? [...dates, date].sort() : dates;
   }
 
+  function acceptanceFor(task, record, date) {
+    if (record?.acceptanceOutcome && record.acceptanceStandard) return record.acceptanceStandard;
+    if (record?.status === "done") return record.acceptanceStandard || "";
+    if (task.acceptanceSetAt && dateFrom(task.acceptanceSetAt)>date) return "";
+    return task.acceptanceCriteria || "";
+  }
+
   function saveProgress(db, taskId, values, timestamp = new Date().toISOString()) {
     const task = db.machineTasks.find(item => item.id === taskId);
     if (!task || task.archivedAt) throw Error("该任务已删除，历史记录可查询。");
     if (!validDate(values.date) || values.date > today()) throw Error("请选择今天或更早的日期。");
     if (!Object.hasOwn(statuses, values.status)) throw Error("请选择有效任务状态。");
     const old = recordFor(db, taskId, values.date);
+    const fields = progressValues(values);
+    const acceptanceStandard = acceptanceFor(task,old,values.date);
+    if (acceptanceStandard && fields.status === "done" &&
+      (fields.acceptanceOutcome !== "pass" || !fields.acceptanceEvidence)) {
+      throw Error("请填写验收结果并确认通过，再将任务标为已完成。");
+    }
+    if (!["", "pass", "fail", "pending"].includes(fields.acceptanceOutcome)) throw Error("请选择有效验收结论。");
     const row = {
       date: values.date, projectId: task.projectId, machineId: task.machineId, taskId,
-      ...progressValues(values), createdAt: old?.createdAt || timestamp, updatedAt: timestamp,
+      ...fields, acceptanceStandard, createdAt: old?.createdAt || timestamp, updatedAt: timestamp,
     };
     if (old) db.machineProgress[db.machineProgress.indexOf(old)] = row;
     else db.machineProgress.push(row);
@@ -178,7 +198,7 @@
   }
 
   global.MachineData = {
-    statuses, machineStates, today, validDate, normalize, recordFor, tasksFor, statusAt, saveProgress,
+    statuses, machineStates, today, dateFrom, validDate, normalize, recordFor, tasksFor, statusAt, statusEvents, saveProgress, acceptanceFor,
     scope, summarize, progressFields, progressValues, recordVersion, coordinationText, setNoWork, closingItems, summaryFor,
   };
 })(globalThis);
