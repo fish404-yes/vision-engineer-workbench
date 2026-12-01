@@ -26,6 +26,7 @@
     db.machineProgress ??= [];
     db.machineTemplates ??= [];
     db.machineEditions ??= [];
+    db.projectClosures ??= [];
     return db;
   }
 

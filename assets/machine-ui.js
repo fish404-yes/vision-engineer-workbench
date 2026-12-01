@@ -261,7 +261,8 @@
       const dialog = document.querySelector("#machine-editor");
       dialog.innerHTML = '<form class="m-editor" aria-label="' + esc(title) + '"><header><h2>' + esc(title) +
         '</h2></header><div class="m-form-grid">' + markup + '</div><div class="m-error" role="alert"></div>' +
-        '<footer><button type="button" class="btn">取消</button><button class="btn' + (options.continueLabel ? "" : " primary") +
+        '<footer><button type="button" class="btn">取消</button><button class="btn' +
+        (options.danger ? " pc-danger" : options.continueLabel ? "" : " primary") +
         '" type="submit">' + esc(options.submitLabel || "保存") + '</button>' +
         (options.continueLabel ? '<button class="btn primary" type="submit" name="continue">' + esc(options.continueLabel) + '</button>' : "") +
         '</footer></form>';
@@ -273,7 +274,7 @@
       function close() {
         if (submit.disabled) return;
         if (options.keepDraft && options.keepDraft(form)) { dialog.close(); host.render(); }
-        else if (!dirty || confirm("放弃未保存的输入？")) dialog.close();
+        else if (options.confirmDiscard===false || !dirty || confirm("放弃未保存的输入？")) dialog.close();
       }
       cancel.onclick = close;
       dialog.oncancel = event => { event.preventDefault(); close(); };
@@ -541,9 +542,22 @@
     const ops = global.MachineOperationsUI.create({
       ...host, button:b, heading, editor, copy:copyText, select, input, area, option:opt,
     });
+    const closeout = global.ProjectCloseUI.create({
+      ...host, button:b, heading, editor, select, input, area, option:opt, stamp:host.formatStamp,
+      listProgressDrafts:sync.list,
+      clearProjectDrafts:ids=>{
+        const removed = new Set(ids);
+        for (const row of sync.list()) if (removed.has(row.taskId)) sync.remove(row.taskId,row.date);
+        for (const scope of [home,filters,closing]) {
+          if (scope.project && !getDb().projects.some(row=>row.id===scope.project)) scope.project = "";
+          if (scope.machine && !getDb().machines.some(row=>row.id===scope.machine)) scope.machine = "";
+        }
+      },
+    });
     const actions = {
       ...journey.actions,
       ...ops.actions,
+      ...closeout.actions,
       finalize: () => journey.finalize(filters,selectedGroups()),
       home: () => host.go("home"),
       "machine-view": id => { activeDate = detailQuery = ""; host.go("machine/" + id); },
@@ -610,7 +624,7 @@
     window.addEventListener("ve:signout", sync.clear);
     return {
       overview, detail, exportView, closingView, weekView:journey.weekView,
-      searchView:ops.searchView, backupView:ops.backupView, handoffView:ops.handoffView,
+      searchView:ops.searchView, backupView:ops.backupView, handoffView:ops.handoffView, projectCloseView:closeout.view,
       focusDate:date=>{activeDate=date;}, hasDrafts:()=>sync.list().length > 0,
     };
   }

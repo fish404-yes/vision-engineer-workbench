@@ -11,6 +11,7 @@ const navItems = [
   ["export", "工程进度导出", "flow"],
   ["search", "历史检索", "scan"],
   ["backup", "项目备份", "layers"],
+  ["project-close", "项目结项", "check"],
 ];
 const paths = {
   grid: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
@@ -170,7 +171,7 @@ async function save(change) {
   $("#machine-editor").inert = true;
   try {
     const next = structuredClone(db);
-    change(next);
+    await change(next);
     revision = await Cloud.save(revision, next);
     db = next;
     dirty = false;
@@ -225,10 +226,11 @@ function render() {
   else if (part === "week") content = machineUI.weekView();
   else if (part === "search") content = machineUI.searchView();
   else if (part === "backup") content = machineUI.backupView();
+  else if (part === "project-close") content = machineUI.projectCloseView();
   else if (part === "handoff") content = machineUI.handoffView(route.split("/")[1]);
   else content = machineUI.overview();
   $("#app").innerHTML =
-    `<aside><div class="brand"><span class="logo">${icon("scan")}</span><div><strong>视觉工作台</strong><small>VISION WORKBENCH</small></div></div>${navItems.map(([k, n, i], j) => (j === 0 ? '<div class="group">工作空间</div>' : k === "diagnose" ? '<div class="group">现场调试</div>' : "") + btn("nav", icon(i) + n, "nav " + (k === active ? "active" : ""), k)).join("")}<a class="nav" href="report-center.html">现场记录与旧日报</a><div class="sidefoot">${icon("pc")}<div>云端工作台<small>Vision Workbench · V1.5</small></div></div></aside><div class="main"><header>${["home","machine","export","closing","week","search","backup","handoff"].includes(part) ? "" : selectBox("项目", db.projects, projectId, "project") + selectBox("工位", stations(), stationId, "station")}<span class="indicator"><i class="dot"></i>云端工作区</span>${btn("reload", "刷新", "plain smallbtn")}${btn("logout", "退出", "plain smallbtn")}</header><main>${content}</main></div>`;
+    `<aside><div class="brand"><span class="logo">${icon("scan")}</span><div><strong>视觉工作台</strong><small>VISION WORKBENCH</small></div></div>${navItems.map(([k, n, i], j) => (j === 0 ? '<div class="group">工作空间</div>' : k === "diagnose" ? '<div class="group">现场调试</div>' : "") + btn("nav", icon(i) + n, "nav " + (k === active ? "active" : ""), k)).join("")}<a class="nav" href="report-center.html">现场记录与旧日报</a><div class="sidefoot">${icon("pc")}<div>云端工作台<small>Vision Workbench · V1.6</small></div></div></aside><div class="main"><header>${["home","machine","export","closing","week","search","backup","project-close","handoff"].includes(part) ? "" : selectBox("项目", db.projects, projectId, "project") + selectBox("工位", stations(), stationId, "station")}<span class="indicator"><i class="dot"></i>云端工作区</span>${btn("reload", "刷新", "plain smallbtn")}${btn("logout", "退出", "plain smallbtn")}</header><main>${content}</main></div>`;
   draw();
 }
 function ticketRows(rows) {
@@ -763,7 +765,7 @@ let excelReady;
 const machineUI = MachineUI.create({
   db: () => db, project: () => projectId, esc, render, save, go, toast,
   refresh: load, userId: Cloud.userId, confirmLoaded: Cloud.confirmLoaded,
-  projectForm: () => projectForm(), setDirty: value => { dirty = value; },
+  projectForm: () => projectForm(), refreshProjectSelection: normalize, setDirty: value => { dirty = value; },
   formatStamp: value => new Date(value).toLocaleString("zh-CN", { timeZone:"Asia/Shanghai", hour12:false }),
   loadExcel: () => {
     if (globalThis.ExcelJS) return Promise.resolve();

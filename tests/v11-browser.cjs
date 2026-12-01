@@ -297,6 +297,143 @@ async function fieldClosing(browser) {
   console.log("PASS: 手机连续补填断网停留、保存确认后接续、范围沿用和下载回读、超时跟进、定稿差异与对外隔离");
 }
 
+async function projectCloseout(browser) {
+  const desk = await pageFor(browser,{width:1440,height:900});
+  const projectName = "视觉设备结项演示";
+  const closeForm = desk.locator("#project-close-form");
+  const modal = desk.locator("#machine-editor");
+  const archive = desk.locator(".pc-entry").filter({hasText:projectName});
+  const notes = "已完成触发通讯联调。定位任务仍需复测，已列入交接。";
+  const prepare = async (date,conclusion) => {
+    await closeForm.locator("[name=date]").fill(date);
+    await closeForm.locator("[name=conclusion]").fill(conclusion);
+    await click(desk,"生成总结预览");
+  };
+  const saveFinal = async () => {
+    await click(desk,"保存最终总结");
+    await desk.getByRole("heading",{name:"最终总结预览"}).waitFor({state:"hidden"});
+    await archive.getByText(/保存于/).waitFor();
+  };
+  const cleanButton = () => archive.getByRole("button",{name:"清理项目资料"});
+  const confirmClean = async name => {
+    await modal.locator("[name=confirmation]").fill(name);
+    await modal.getByRole("button",{name:"永久清理此项目"}).click();
+  };
+  const readFinal = async (page,saveAs) => {
+    const pending = page.waitForEvent("download");
+    await page.locator(".pc-entry").filter({hasText:projectName}).getByRole("button",{name:"下载最终 Excel"}).click();
+    const file = await pending;
+    assert.equal(file.suggestedFilename(),"项目总结_FIN-01_"+day+".xlsx");
+    if (saveAs) await file.saveAs(saveAs);
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.readFile(await file.path());
+    return book;
+  };
+
+  await click(desk,"项目与工位");
+  await click(desk,"＋ 新建项目");
+  await edit(desk,{name:projectName,projectCode:"FIN-01",first:"结项演示工位"});
+  const project = snapshot.data.projects.find(row=>row.name===projectName);
+  await click(desk,"机台总览");
+  await addMachine(desk,6,"结项演示机台");
+  const machine = snapshot.data.machines.find(row=>row.code==="A06");
+  const ownTasks = snapshot.data.machineTasks.filter(row=>row.machineId===machine.id);
+  const ownIds = new Set(ownTasks.map(row=>row.id));
+  await progress(desk,"触发通讯",{date:previousDay,work:"上一日实际核对 PLC 时序",plan:"次日实际联调",status:"verify"});
+  await progress(desk,"触发通讯",{work:"联调通过并记录计数",status:"done"});
+  await progress(desk,"视觉定位",{work:"复核初始样件",problem:"等待补充样件",plan:"补齐后再复测",status:"blocked"});
+  await click(desk,"工位工作台");
+  await click(desk,"新建工单");
+  await edit(desk,{title:"匿名原始工单 QA_PRIVATE_SOURCE",machineTaskId:ownTasks[1].id});
+  const ticket = snapshot.data.tickets.find(row=>row.title.includes("QA_PRIVATE_SOURCE"));
+  await desk.getByRole("link",{name:"现场记录与旧日报"}).click();
+  await desk.locator("#projectSelect").selectOption(project.id);
+  await click(desk,"记录工作");
+  await edit(desk,{type:"parameter",machineTaskId:ownTasks[0].id,status:"doing",title:"匿名过程参数 QA_PRIVATE_PARAM"});
+  await desk.getByRole("link",{name:"工作台",exact:true}).click();
+  await click(desk,"工程进度导出");
+  await desk.locator("#machine-export-filter [name=project]").selectOption(project.id);
+  await click(desk,"保存定稿");
+  await edit(desk,{},"确认保存定稿");
+  assert.ok(snapshot.data.machineEditions.some(row=>row.scope.projectId===project.id));
+  const shared = snapshot.data.machineEditions.filter(row=>!row.scope.projectId && !row.scope.machineId);
+  assert.ok(shared.length);
+
+  await click(desk,"项目结项");
+  await closeForm.locator("[name=project]").selectOption(project.id);
+  await prepare(previousDay,notes);
+  await desk.getByText(/最新工程进度日期为/).waitFor();
+  assert.equal(await archive.count(),0);
+  await prepare(day,notes);
+  await desk.locator(".pc-preview").getByText(/3 条工程进度 · 1 项尚未完成/).waitFor();
+  await saveFinal();
+  const first = await readFinal(desk);
+  assert.deepEqual(first.worksheets.map(ws=>ws.name),["项目总结","任务最终状态","工程进度明细"]);
+  assert.equal(first.worksheets[0].getCell("A7").value,notes);
+  assert.equal(first.worksheets[0].getCell("E10").value,1);
+  assert.equal(first.worksheets[0].getCell("H10").value,1);
+  assert.equal(first.worksheets[1].getCell("A6").value,"记录日期");
+  assert.equal(first.worksheets[1].getCell("H6").value,"最终状态");
+  assert.equal(first.worksheets[1].getCell("H8").value,"阻塞");
+  assert.equal(first.worksheets[2].getCell("G7").value,"上一日实际核对 PLC 时序");
+  assert.equal(first.worksheets[2].getCell("J7").value,"次日实际联调");
+  assert.equal(first.worksheets[2].getCell("A7").value.toISOString().slice(0,10),previousDay);
+  assert.equal(first.worksheets[2].autoFilter,"A6:J9");
+  assert.equal(first.views[0].activeTab,0);
+  assert.doesNotMatch(JSON.stringify(first.worksheets.flatMap(ws=>ws.getSheetValues())),/QA_PRIVATE|匿名项目 A|匿名项目 B/);
+
+  await cleanButton().click();
+  await confirmClean("名称填错");
+  await modal.getByText("输入的项目名称不一致。",{exact:true}).waitFor();
+  assert.ok(snapshot.data.projects.some(row=>row.id===project.id));
+  await click(desk,"取消");
+
+  const phone = await pageFor(browser,{width:390,height:844});
+  await phone.locator(".m-item").filter({hasText:"A06"}).getByRole("button",{name:"查看机台"}).click();
+  await progress(phone,"触发通讯",{work:"联调通过并补充复核结果",status:"done"});
+  await cleanButton().click();
+  await confirmClean(projectName);
+  await modal.getByText(/另一设备已有更新/).waitFor();
+  assert.ok(snapshot.data.projects.some(row=>row.id===project.id));
+  await click(desk,"取消");
+  await click(desk,"刷新");
+  await cleanButton().click();
+  await confirmClean(projectName);
+  await modal.getByText(/项目记录已变化/).waitFor();
+  assert.ok(snapshot.data.machineProgress.some(row=>ownIds.has(row.taskId)));
+  await click(desk,"取消");
+
+  await prepare(day,notes);
+  await saveFinal();
+  assert.equal(snapshot.data.projectClosures.filter(row=>row.projectId===project.id).length,1);
+  const unrelatedMachines = snapshot.data.machines.filter(row=>row.projectId!==project.id);
+  const unrelatedProgress = snapshot.data.machineProgress.filter(row=>row.projectId!==project.id);
+  await cleanButton().click();
+  await modal.getByText("故障工单",{exact:false}).waitFor();
+  await confirmClean(projectName);
+  await archive.getByText(/工作资料已清理/).waitFor();
+  for (const key of ["projects","stations","machines","machineTasks","machineProgress","records","versions"]) {
+    assert.equal(snapshot.data[key].some(row=>row.projectId===project.id || row.id===project.id),false);
+  }
+  assert.ok(!snapshot.data.tickets.some(row=>row.id===ticket.id));
+  assert.ok(!snapshot.data.machineEditions.some(row=>row.scope.projectId===project.id));
+  assert.deepEqual(snapshot.data.machineEditions.filter(row=>!row.scope.projectId && !row.scope.machineId),shared);
+  assert.deepEqual(snapshot.data.machines,unrelatedMachines);
+  assert.deepEqual(snapshot.data.machineProgress,unrelatedProgress);
+  await click(phone,"刷新");
+  await click(phone,"项目结项");
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(),"vision-project-closeout-"));
+  const sample = path.join(folder,"项目总结_FIN-01_"+day+".xlsx");
+  const final = await readFinal(phone,sample);
+  assert.equal(final.worksheets[2].getCell("G8").value,"联调通过并补充复核结果");
+  assert.equal(final.worksheets[1].getCell("H8").value,"阻塞");
+  assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+  await phone.context().close();
+  await desk.context().close();
+  console.log("PASS: 项目总结生成与 Excel 回读，错误确认、并行修改和过期总结均拦截清理，清理后可跨会话重下且其他项目资料完整");
+  console.log(sample);
+}
+
 async function shiftContinuity(browser) {
   const page=await pageFor(browser,{width:1440,height:900},{clipboard:true});
   const phone=await pageFor(browser,{width:390,height:844});
@@ -725,6 +862,7 @@ async function main() {
     await shiftContinuity(browser);
     await operationsV14(browser);
     await fieldClosing(browser);
+    await projectCloseout(browser);
     assert.deepEqual(errors,[]);
     console.log("PASS: 项目、3 机台、6 任务、当日覆盖、补录、历史、真实 Excel、手机布局、双上下文同步、关联工单与排查、归档保留记录");
     console.log(sample);

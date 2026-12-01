@@ -28,9 +28,9 @@
   const recordTypes=["station","check","issue","parameter","test"];
   const recordStates=["planned","doing","verify","done","open","resolved"];
 
-  function exportProject(db, projectId) {
+  function projectRows(db, projectId) {
     const project=db.projects.find(row=>row.id===projectId);
-    if (!project) throw Error("请选择要备份的项目。");
+    if (!project) throw Error("所选项目已不存在。");
     const payload={projects:[project]};
     for (const name of ["stations","machines","machineTasks","machineProgress","records","versions"]) {
       payload[name]=db[name].filter(row=>row.projectId===projectId);
@@ -39,7 +39,11 @@
     const machineIds=new Set(payload.machines.map(row=>row.id));
     for (const name of ["tickets","tasks"]) payload[name]=db[name].filter(row=>stationIds.has(row.stationId));
     payload.machineEditions=db.machineEditions.filter(row=>scopeOwns(row.scope,projectId,machineIds));
-    const file={format,version:1,createdAt:new Date().toISOString(),data:payload};
+    return payload;
+  }
+
+  function exportProject(db, projectId) {
+    const file={format,version:1,createdAt:new Date().toISOString(),data:projectRows(db,projectId)};
     validate(file);
     return file;
   }
@@ -214,5 +218,5 @@
     for (const name of collections) db[name].push(...structuredClone(plan.additions[name]));
   }
 
-  global.MachineBackup={labels,exportProject,preview,restore};
+  global.MachineBackup={labels,projectRows,canonical,exportProject,preview,restore};
 })(globalThis);

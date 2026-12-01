@@ -54,8 +54,7 @@
     cell.style=style;
   }
 
-  function addMasthead(sheet, name, {date,audience,edition,summary}) {
-    const isSummary=name==="机台汇总";
+  function addMasthead(sheet, name, {date,audience,edition,summary,closeout,isSummary}) {
     sheet.getRow(1).height=34;
     sheet.getRow(2).height=23;
     sheet.getRow(3).height=7;
@@ -64,13 +63,20 @@
     const banner=(color,size,bold,horizontal="left")=>({
       fill:fill(palette.navy),font:font(color,size,bold),alignment:{horizontal,vertical:"middle",indent:1},
     });
-    mergedLabel(sheet,"A1:G1",isSummary ? "工程进度日报" : "工程进度日报 · 任务明细",banner(palette.white,19,true));
+    const title = closeout ? (isSummary ? "项目结项总结" : "项目结项 · "+name) :
+      (isSummary ? "工程进度日报" : "工程进度日报 · 任务明细");
+    mergedLabel(sheet,"A1:G1",title,banner(palette.white,19,true));
     const audienceLabel=audience==="external" ? "对外版" : "内部版";
-    mergedLabel(sheet,"H1:J1",edition ? audienceLabel+"  /  第 "+edition+" 版" : audienceLabel,banner("FFCBE9E2",11,true,"right"));
+    mergedLabel(sheet,"H1:J1",closeout ? "最终版" : edition ? audienceLabel+"  /  第 "+edition+" 版" : audienceLabel,banner("FFCBE9E2",11,true,"right"));
     const machines=summary.length;
     const total=summary.reduce((sum,row)=>sum+(Number(row[3])||0),0);
-    mergedLabel(sheet,"A2:G2",[date,machines+" 台机台",total+" 项任务"].filter(Boolean).join("   ·   "),banner("FFD5E2ED",10,false));
-    mergedLabel(sheet,"H2:J2",isSummary ? "机台汇总" : "逐项进度",banner("FFD5E2ED",10,false,"right"));
+    const scope = closeout ? [closeout.projectName,closeout.projectCode,"结项 "+date].filter(Boolean) :
+      [date,machines+" 台机台",total+" 项任务"];
+    mergedLabel(sheet,"A2:G2",scope.join("   ·   "),banner("FFD5E2ED",10,false));
+    const sub = closeout ? (closeout.firstDay ?
+      closeout.firstDay + " 至 " + closeout.lastDay + " · " + closeout.rows.history.length + " 条记录" : "暂无工程进度记录") :
+      (isSummary ? "机台汇总" : "逐项进度");
+    mergedLabel(sheet,"H2:J2",sub,banner("FFD5E2ED",10,false,"right"));
     const sum=index=>summary.reduce((acc,row)=>acc+(Number(row[index])||0),0);
     const metrics=[
       ["A4:B4","任务总数  "+total,palette.header,palette.navy],
@@ -87,28 +93,41 @@
   }
 
   function addSheet(book, name, headers, rows, options) {
-    const isSummary=name==="机台汇总";
+    const isSummary=name==="机台汇总" || name==="项目总结";
+    const cover=isSummary && options.closeout;
+    const tableHeader=cover ? 9 : headerRow;
     const widths=isSummary ? summaryWidths : detailWidths;
     const numberColumns=isSummary ? [4,5,6,7,8] : [];
     const centerColumns=isSummary ? [2,...numberColumns] : [1,3,8];
     const separators=isSummary ? [4,9] : [3,6,8];
     const concernCol=isSummary ? 9 : 8;
     const sheet=book.addWorksheet(name,{
-      views:[{state:"frozen",ySplit:headerRow,showGridLines:false,zoomScale:90,tabSelected:isSummary}],
+      views:[{state:"frozen",ySplit:cover ? 2 : tableHeader,showGridLines:false,zoomScale:90,tabSelected:isSummary}],
       properties:{tabColor:{argb:isSummary ? palette.teal : palette.blue}},
       pageSetup:{paperSize:9,orientation:"landscape",fitToPage:true,fitToWidth:1,fitToHeight:0,
-        printTitlesRow:headerRow+":"+headerRow,margins:{left:.28,right:.28,top:.36,bottom:.39,header:.12,footer:.15}},
-      headerFooter:{oddFooter:"&L工程进度日报&R第 &P 页 / 共 &N 页"},
+        printTitlesRow:tableHeader+":"+tableHeader,margins:{left:.28,right:.28,top:.36,bottom:.39,header:.12,footer:.15}},
+      headerFooter:{oddFooter:(options.closeout ? "&L项目结项总结" : "&L工程进度日报")+"&R第 &P 页 / 共 &N 页"},
     });
-    addMasthead(sheet,name,options);
-    sheet.getRow(headerRow).values=headers;
-    sheet.getRow(headerRow).height=27;
+    addMasthead(sheet,name,{...options,isSummary});
+    if (cover) {
+      const note = cover.conclusion;
+      const lines = note.split("\n").reduce((sum,line)=>sum+Math.max(1,Math.ceil(humanWidth(line)/110)),0);
+      sheet.getRow(6).height=19;
+      sheet.getRow(7).height=Math.min(400,Math.max(30,lines*14+12));
+      sheet.getRow(8).height=8;
+      mergedLabel(sheet,"A6:J6","结项结论与遗留事项",{fill:fill(palette.mint),font:font(palette.teal,10,true),
+        alignment:{vertical:"middle",indent:1}});
+      mergedLabel(sheet,"A7:J7",note,{fill:fill(palette.light),font:font(palette.ink),
+        alignment:{vertical:"top",horizontal:"left",wrapText:true,indent:1}});
+    }
+    sheet.getRow(tableHeader).values=headers;
+    sheet.getRow(tableHeader).height=27;
     sheet.addRows(rows.map(row=>row.map((value,index)=>
       value==="" ? null : index===concernCol && typeof value==="string" ? formatConcerns(value) : value
     )));
-    sheet.autoFilter={from:{row:headerRow,column:1},to:{row:sheet.rowCount,column:headers.length}};
+    sheet.autoFilter={from:{row:tableHeader,column:1},to:{row:sheet.rowCount,column:headers.length}};
     sheet.pageSetup.printArea="A1:J"+sheet.rowCount;
-    const rendered=sheet.getRows(headerRow+1,rows.length)||[];
+    const rendered=sheet.getRows(tableHeader+1,rows.length)||[];
     headers.forEach((header,i)=>{
       const [minimum,maximum]=widths[i];
       let widest=humanWidth(header)+4;
@@ -120,7 +139,7 @@
         }
       }
       sheet.getColumn(i+1).width=Math.min(maximum,Math.max(minimum,widest));
-      const cell=sheet.getRow(headerRow).getCell(i+1);
+      const cell=sheet.getRow(tableHeader).getCell(i+1);
       cell.fill=fill(palette.header);
       cell.font=font(palette.navy,10,true);
       cell.alignment={vertical:"middle",horizontal:"left",indent:minimum<13 ? 0 : 1};
@@ -167,14 +186,28 @@
     return buildRows(Excel,rowsFor(groups,date),{...options,date});
   }
 
+  const dateRows = rows => rows.map(([date,...remaining])=>[date ? new Date(date+"T00:00:00Z") : null,...remaining]);
+
   function buildRows(Excel,{detail,summary}, options) {
     const workbook=new Excel.Workbook();
     workbook.creator="Vision Engineer Workbench";
     workbook.views=[{activeTab:1,firstSheet:0,visibility:"visible"}];
-    const dated=detail.map(([date,...remaining])=>[new Date(date+"T00:00:00Z"),...remaining]);
     const masthead={...options,summary};
-    addSheet(workbook,"机台任务明细",detailHeaders,dated,masthead);
+    addSheet(workbook,"机台任务明细",detailHeaders,dateRows(detail),masthead);
     addSheet(workbook,"机台汇总",summaryHeaders,summary,masthead);
+    return workbook;
+  }
+
+  function buildCloseout(Excel,closeout) {
+    const workbook = new Excel.Workbook();
+    workbook.creator = "Vision Engineer Workbench";
+    workbook.views = [{activeTab:0,firstSheet:0,visibility:"visible"}];
+    const {summary,finalTasks,history} = closeout.rows;
+    const options = {date:closeout.date,summary,closeout};
+    addSheet(workbook,"项目总结",[...summaryHeaders.slice(0,8),"最近实际进展","尚待处理的问题"],summary,options);
+    addSheet(workbook,"任务最终状态",["记录日期",...detailHeaders.slice(1,6),"最近实际工作","最终状态","未结问题","有记录的验收"],
+      dateRows(finalTasks),options);
+    addSheet(workbook,"工程进度明细",detailHeaders,dateRows(history),options);
     return workbook;
   }
 
@@ -183,16 +216,26 @@
   }
 
   async function downloadRows(rows,date, edition, audience) {
-    const bytes = await buildRows(global.ExcelJS,rows,{date,edition,audience}).xlsx.writeBuffer();
+    const filename = "工程进度日报_" + date + (audience==="external" ? "_对外" : "") + (edition ? "_第" + edition + "版" : "") + ".xlsx";
+    await saveWorkbook(buildRows(global.ExcelJS,rows,{date,edition,audience}),filename);
+  }
+
+  async function downloadCloseout(closeout) {
+    const name = (closeout.projectCode || closeout.projectName).replace(/[<>:"/\\|?*\u0000-\u001f]/g,"_").slice(0,80);
+    await saveWorkbook(buildCloseout(global.ExcelJS,closeout),"项目总结_"+name+"_"+closeout.date+".xlsx");
+  }
+
+  async function saveWorkbook(workbook,filename) {
+    const bytes = await workbook.xlsx.writeBuffer();
     const url = URL.createObjectURL(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = "工程进度日报_" + date + (audience==="external" ? "_对外" : "") + (edition ? "_第" + edition + "版" : "") + ".xlsx";
+    anchor.download = filename;
     document.body.append(anchor);
     anchor.click();
     anchor.remove();
     setTimeout(() => URL.revokeObjectURL(url), 45000);
   }
 
-  global.MachineExcel = { build, download, rowsFor, downloadRows, detailHeaders };
+  global.MachineExcel = { build, buildCloseout, download, downloadCloseout, rowsFor, downloadRows, detailHeaders };
 })(globalThis);
