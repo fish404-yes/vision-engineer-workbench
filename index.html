@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>视觉工程师工作台</title>
+    <link rel="stylesheet" href="assets/workbench.css" />
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="assets/app-192.png">
+  <link rel="stylesheet" href="assets/cloud.css">
+  <script defer src="assets/supabase.js"></script>
+  <script defer src="assets/config.js"></script>
+  <script defer src="assets/cloud.js"></script>
+    <script defer src="assets/workbench.js"></script>
+  </head>
+  <body>
+<div id="cloud-status" role="status" hidden></div>
+<section id="cloud-gate" hidden></section>
+<div id="cloud-workspace" hidden>
+    <div id="app">
+      <section class="launch card pad">
+        <h1>视觉工程师工作台</h1>
+        <p>正在连接云端…</p>
+      </section>
+    </div>
+    <dialog id="editor"></dialog>
+    <div role="status" id="toast" class="toast"></div>
+
+  </div>
+</body>
+</html>

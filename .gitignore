@@ -1,0 +1,14 @@
+node_modules/
+_dist/
+.deploy-preview/
+.env*
+!.env.example
+*.sqlite*
+*.db
+/backups/
+/data/
+/.planning/
+/supabase/.temp/
+/server.py
+/启动工作台.cmd
+/tests/phase1.cjs

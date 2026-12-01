@@ -1,0 +1,19 @@
+[hidden]{display:none!important}
+#cloud-gate{min-height:100dvh;display:grid;place-items:center;padding:22px;background:#172125;color:#e8eee9;font:15px/1.55 "Inter","Segoe UI","Microsoft YaHei UI",sans-serif}
+.cloud-login{width:min(100%,460px);padding:clamp(24px,5vw,45px);background:#243236;border:1px solid #4c5d5d;border-radius:11px}
+.cloud-kicker{font:650 11px Consolas,monospace;letter-spacing:2px;color:#ffa477}
+.cloud-login h1{margin:9px 0 0;font-size:clamp(21px,5.5vw,30px)}
+.cloud-login p{color:#bdc8c5;margin:8px 0 18px}
+.cloud-login label{display:grid;gap:5px;margin:11px 0}
+.cloud-login input,.cloud-login button{font:inherit;min-height:44px;border-radius:6px;padding:7px 12px}
+.cloud-login input{background:#f8f9f4;color:#182523;border:1px solid #62746d;width:100%}
+.cloud-login button{margin-top:9px;width:100%;font-weight:700;border:0;background:#ff905b;color:#241d17;cursor:pointer}
+.cloud-login button:disabled{opacity:.6}
+.cloud-error{color:#ffb18d;margin-top:12px;min-height:1em}
+#cloud-status{position:sticky;top:0;z-index:15;background:#e8f0ea;color:#253e35;padding:8px 16px;text-align:center;font:14px/1.4 "Segoe UI","Microsoft YaHei UI",sans-serif}
+#cloud-status[data-kind=error]{background:#ffebd9;color:#64301d}
+@media(max-width:700px){button,.button{touch-action:manipulation} header .btn, header .button{min-height:40px}}
+@media print{#cloud-status,#cloud-gate{display:none!important}
+body.printing #cloud-workspace{display:block!important}
+body.printing #cloud-workspace>*{display:none!important}
+body.printing #cloud-workspace>#print{display:block!important}}

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#151e23">
+  <title>工程进度与领导汇报中心 · Vision Workbench</title>
+  <link rel="stylesheet" href="assets/report-center.css">
+  <link rel="stylesheet" href="assets/records.css">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="assets/app-192.png">
+  <link rel="stylesheet" href="assets/cloud.css">
+  <script defer src="assets/supabase.js"></script>
+  <script defer src="assets/config.js"></script>
+  <script defer src="assets/cloud.js"></script>
+  <script defer src="assets/reports.js"></script>
+  <script defer src="assets/records.js"></script>
+  <script defer src="assets/report-center.js"></script>
+</head>
+<body>
+<div id="cloud-status" role="status" hidden></div>
+<section id="cloud-gate" hidden></section>
+<div id="cloud-workspace" hidden>
+<div class="shell">
+  <aside class="rail">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">⌖</span><span><strong>Vision Workbench</strong><small>工业视觉工程师工作台</small></span></div>
+    <div class="nav-label">工作空间</div>
+    <nav aria-label="工作空间">
+      <button data-view="overview" class="active"><i data-icon="grid"></i>汇报总览</button>
+      <button data-view="ledger"><i data-icon="layers"></i>现场记录</button>
+      <button data-view="history"><i data-icon="history"></i>历史汇报</button>
+    </nav>
+    <div class="rail-end"><button id="help"><i data-icon="book"></i>使用说明</button><div class="local"><b></b> 云端工作区 <span>V1.0</span></div></div>
+  </aside>
+  <div class="workspace">
+    <header class="top"><div class="crumb"><i data-icon="panel"></i><span>工程工作台</span><b>/</b><strong id="crumb">汇报总览</strong></div><div class="top-right"><a class="button" href="./">工作台</a><button class="button" id="reload">刷新</button><button id="addRecord" class="button primary"><i data-icon="plus"></i>记录工作</button></div></header>
+    <main id="main">
+      <div class="page-heading"><div><div class="eyebrow" id="eyebrow">REPORTING CENTER</div><h1 id="pageTitle">工程进度与领导汇报中心</h1></div><div class="filters"><select aria-label="当前项目" id="projectSelect"></select><input type="date" aria-label="汇报日期" id="date"></div></div>
+      <section id="overview">
+        <div class="project-hero">
+
+          <div class="hero-content"><div class="hero-label"><span class="square"></span> 项目概况 <span class="hero-separator">/</span> <span id="hero-date"></span></div>
+            <h2 id="hero-name">建立现场项目</h2><p id="hero-sub"></p>
+            <div class="hero-actions"><button id="hero-project" class="hero-button"></button><span id="hero-state" class="pill"></span></div>
+          </div>
+        </div>
+        <div class="stats" id="stats"></div>
+        <div class="section-title"><h2>生成汇报</h2><span class="muted" id="scopeLabel"></span></div>
+        <div class="report-cards">
+          <article class="report-card"><div class="card-head"><span class="report-icon copper"><i data-icon="doc"></i></span><span class="eng">DAILY REPORT</span></div><h3>项目经理版日报</h3><p>按设备与工位汇总工作进展、问题处理和测试结果。</p><button class="generate" data-report="pm">生成执行日报 <i data-icon="arrow"></i></button></article>
+          <article class="report-card"><div class="card-head"><span class="report-icon petrol"><i data-icon="brief"></i></span><span class="eng">PROJECT BRIEF</span></div><h3>部门领导版简报</h3><p>一屏查看项目结论、交付影响和需要决策的事项。</p><button class="generate" data-report="lead">生成管理简报 <i data-icon="arrow"></i></button></article>
+        </div>
+        <div class="section-title"><h2>工位进度</h2><button class="link-button" id="addStation"><i data-icon="plus"></i>添加工位</button></div>
+        <div id="stationList" class="box"></div>
+      </section>
+      <section id="ledger" hidden><div class="section-title"><h2>项目工作记录</h2><button class="button" id="manageRecords"><i data-icon="edit"></i>管理记录</button></div><div class="box" id="ledgerList"></div></section>
+      <section id="history" hidden><div class="section-title"><h2>已确认的汇报</h2><label class="check"><input type="checkbox" id="allDates">查看全部日期</label></div><div class="box" id="historyList"></div></section>
+    </main>
+  </div>
+</div>
+<dialog id="dialog" class="dialog"></dialog>
+<div id="print" aria-hidden="true"></div><div id="toast" role="status"></div>
+</div>
+</body></html>
