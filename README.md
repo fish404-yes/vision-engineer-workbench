@@ -5,6 +5,7 @@
 - [GitHub Pages](https://fish404-yes.github.io/vision-engineer-workbench/)
 - [代码仓库](https://github.com/fish404-yes/vision-engineer-workbench)
 - [阶段测试报告](TEST_REPORT.md)
+- [项目阶段归档](PROJECT_ARCHIVE.md)
 
 ## 配置 GitHub Pages
 
